@@ -7,7 +7,7 @@ on:
 
 jobs:
   test:
-    name: ${{ matrix.os }}${{ matrix.sanitizer && format(' ({0})', matrix.sanitizer) || '' }}
+    name: ${{ matrix.os }}${{ matrix.sanitizer && format(' ({0})', matrix.sanitizer) || '' }}${{ matrix.protobuf && format(' ({0})', matrix.protobuf) || '' }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -19,7 +19,12 @@ jobs:
             sanitizer: address
           # No ThreadSanitizer: under it protobuf's headers add a member to every message,
           # so our code and the uninstrumented libprotobuf would disagree on their layout
+          # The oldest protobuf supported; gRPC is built with the newest, so no server
+          - os: ubuntu-latest
+            protobuf: protobuf_25
     env:
+      PROTOBUF: ${{ matrix.protobuf || 'protobuf' }}
+      SERVER: ${{ matrix.protobuf && 'OFF' || 'ON' }}
       # CMake initialises its flags from these on the first configure
       CXXFLAGS: ${{ matrix.sanitizer && format('-fsanitize={0} -fno-omit-frame-pointer', matrix.sanitizer) || '' }}
       LDFLAGS: ${{ matrix.sanitizer && format('-fsanitize={0}', matrix.sanitizer) || '' }}
@@ -32,7 +37,7 @@ jobs:
           nix_path: nixpkgs=https://github.com/NixOS/nixpkgs/archive/9aa1957a97793db1ac0df0b9f6a9d1da286a24f9.tar.gz
       - name: Build and test
         run: |
-          nix-shell --run '
-            cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug -DBUILD_PROFANEDB_SERVER=ON -DBUILD_TESTS=ON &&
+          nix-shell --argstr protobuf "$PROTOBUF" --run '
+            cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug -DBUILD_PROFANEDB_SERVER=$SERVER -DBUILD_TESTS=ON &&
             cmake --build build &&
             ctest --test-dir build --output-on-failure'

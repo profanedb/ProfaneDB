@@ -16,9 +16,9 @@ option(BUILD_TESTS "Build ProfaneDB tests" OFF)
 # Here, so its imported targets (protobuf::protoc) are visible in every directory
 find_package(Protobuf CONFIG REQUIRED)
 # Its CMake version file only accepts the runtime major (7 for 34.x), so check here.
-# ErrorCollector::RecordError needs 22; only 34 has been tested.
-if(Protobuf_VERSION VERSION_LESS 22)
-    message(FATAL_ERROR "ProfaneDB needs protobuf 22 or later, found ${Protobuf_VERSION}")
+# ErrorCollector::RecordError needs 22, CI tests 25 (the oldest in nixpkgs) and 34.
+if(Protobuf_VERSION VERSION_LESS 25)
+    message(FATAL_ERROR "ProfaneDB needs protobuf 25 or later, found ${Protobuf_VERSION}")
 endif()
 
 add_subdirectory(src)

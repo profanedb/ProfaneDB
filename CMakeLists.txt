@@ -3,7 +3,8 @@ project(ProfaneDB)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 set(CMAKE_MODULE_PATH ${CMAKE_MODULE_PATH} "${CMAKE_SOURCE_DIR}/cmake/Modules")
-set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD 20) # RocksDB 10 headers use C++20, GCC rejects them as C++17
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 option(BUILD_SHARED_LIBS "Build libprofanedb.so, to embed ProfaneDB" ON)
 option(BUILD_PROFANEDB_SERVER "Build ProfaneDB gRPC server" OFF)

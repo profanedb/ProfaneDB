@@ -7,8 +7,10 @@ if(NOT PROTOBUF_PROTO_DIR)
     message(FATAL_ERROR "google/protobuf/descriptor.proto not found, set -DPROTOBUF_PROTO_DIR")
 endif()
 
-# file(GLOB Tests RELATIVE ${CMAKE_CURRENT_SOURCE_DIR} "*.test.cpp")
 set(Tests marshaller.test.cpp)
+if(BUILD_PROFANEDB_SERVER)
+    list(APPEND Tests service.test.cpp)
+endif()
 
 foreach(Test ${Tests})
     get_filename_component(Name ${Test} NAME_WE)
@@ -23,3 +25,7 @@ foreach(Test ${Tests})
 
     add_test(NAME ${Name} COMMAND ${Name})
 endforeach()
+
+if(BUILD_PROFANEDB_SERVER)
+    target_link_libraries(service profanedb_service)
+endif()

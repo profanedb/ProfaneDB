@@ -49,11 +49,7 @@ public:
     
     void Run();
     
-private:
-    void HandleRpcs();
-    
-    std::unique_ptr<grpc::Server> server;
-    
+    // The gRPC service, public so it can be tested in-process
     class DbServiceImpl : public profanedb::protobuf::Db::Service {
     public:
         DbServiceImpl(
@@ -84,6 +80,12 @@ private:
         
         std::shared_ptr<profanedb::format::protobuf::Loader> loader;
     };
+    
+private:
+    void HandleRpcs();
+    
+    std::unique_ptr<grpc::Server> server;
+    
     std::unique_ptr<DbServiceImpl> service;
     
     const profanedb::server::Config & config;

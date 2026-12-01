@@ -25,3 +25,18 @@ I'm already starting to work on this as I myself left the codebase very messy...
 Tests use Boost.Test and run with `ctest` (see the README for the build).
 GitHub Actions builds and tests every push to `master` and every pull request,
 on Linux and macOS, and once more under AddressSanitizer.
+
+On macOS, a sanitizer build with Nix's clang hangs at startup.
+Run the Linux job in a container instead (Docker, OrbStack, …), the `profanedb-nix` volume keeps `/nix` between runs:
+
+```sh
+docker run --rm -v profanedb-nix:/nix -v "$PWD":/src:ro -w /src \
+  -e CXXFLAGS='-fsanitize=address -fno-omit-frame-pointer' -e LDFLAGS=-fsanitize=address \
+  nixos/nix nix-shell -I nixpkgs=https://github.com/NixOS/nixpkgs/archive/9aa1957a97793db1ac0df0b9f6a9d1da286a24f9.tar.gz --run '
+    cmake -S . -B /tmp/build -G Ninja -DCMAKE_BUILD_TYPE=Debug -DBUILD_PROFANEDB_SERVER=ON -DBUILD_TESTS=ON &&
+    cmake --build /tmp/build &&
+    ctest --test-dir /tmp/build --output-on-failure'
+```
+
+ThreadSanitizer is not used: under it protobuf's headers change every message's layout,
+so it only works with protobuf, abseil and gRPC built with it too.

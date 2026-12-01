@@ -12,7 +12,7 @@ For a more detailed explanation, go to the [project's website](http://profanedb.
 
 Schema definition comes with every message definition, using [Protocol Buffer field options](https://developers.google.com/protocol-buffers/docs/proto#options):
 
-*At the moment only one key per message can be set*
+*Exactly one key per message can be set, a schema with more is rejected at startup*
 
 ```protobuf
 import "profanedb/protobuf/options.proto";
@@ -35,27 +35,69 @@ message Nested {
 
 ProfaneDB can either be used as a gRPC server (service definition in profanedb/protobuf/db.proto) or as a library (interface in profanedb/db.hpp).
 
+### References
+
+A field whose type has a key (`field_five_nested` above) is stored as a reference:
+
+- `Put` stores the nested message on its own, under its key.
+  If only its key field is set, it is just a reference: the message already stored under that key is left as it is.
+- `Get` resolves references back into whole messages.
+  A reference that would loop back to a message being resolved, or that points to a deleted message,
+  comes back with only its key field set. So a `Put` of what `Get` returned never overwrites data.
+- `Delete` removes only the message under the given key. Deleting a missing key is not an error.
+
+A `Put` writes the message and everything it embeds in one atomic batch.
+
+### Keys
+
+`Key.value` is the key field written as text:
+integers in decimal, floating point in its shortest exact form (`1e-07`), enums by number, bool as `1` or `0`,
+strings and bytes as they are, messages in deterministic wire format.
+A repeated key puts `$` before each element, and `\` before any `$` or `\` within an element.
+
+A key at its default value (`0`, `""`) is a valid key.
+
 ### CLI parameters
 
 ```
-profanedb_server --rocksdb_path /tmp/profanedb -I /usr/include -S /your/schema/dir
+profanedb_server --rocksdb_path /tmp/profanedb -I /usr/local/include -S /your/schema/dir
 ```
 
-The most important parameters are the include path (`-I`) and schema path (`-S`).
+| Parameter | Default | Description |
+|-----------|---------|-------------|
+| `-I`, `--proto_path` | required | Import paths, for `google/protobuf/*.proto`, `profanedb/protobuf/*.proto` and other dependencies. Repeatable. |
+| `-S`, `--schema_path` | required | Your definitions, with the *key* option set. Every `.proto` file below it is loaded. Repeatable. |
+| `--rocksdb_path` | required | Where RocksDB keeps its data. |
+| `--listen` | `127.0.0.1:50051` | Address to listen on. There is no authentication or TLS, so expose it beyond localhost with care. |
+| `--log_level` | `info` | `trace`, `debug`, `info`, `warning`, `error` or `fatal`. |
 
-- The **include path** is used to retrieve `google/protobuf/*.proto`,
-  `profanedb/protobuf/*.proto` and any other dependencies.
-- The **schema path** has your definitions with the *key* option set.
+The gRPC service answers `NOT_FOUND` for a `Get` of a missing key,
+and `INVALID_ARGUMENT` for a type not in the schema, a payload that does not parse, or a message without a key.
 
 
 ## Build
 
-ProfaneDB uses [CMake](https://cmake.org/), and depends on Protobuf, gRPC, RocksDB, Boost.
+ProfaneDB uses [CMake](https://cmake.org/) (3.16 or later) and C++17. It depends on
+
+- Protobuf, 22 or later (tested with 34.1)
+- Boost: log, filesystem, program_options and test (tested with 1.89)
+- RocksDB (tested with 10.10)
+- gRPC, only for the server (tested with 1.80)
+
+[`shell.nix`](shell.nix) pins all of them, and is what CI uses:
+
+```sh
+nix-shell --run '
+  cmake -S . -B build -G Ninja -DBUILD_PROFANEDB_SERVER=ON -DBUILD_TESTS=ON &&
+  cmake --build build &&
+  ctest --test-dir build --output-on-failure'
+```
 
 ### Options
 
 | CMake Option | Default | Description |
 |--------------|:-------:|-------------|
-| `BUILD_SHARED_LIBS` | `ON` | Build libprofanedb.so, to embed __ProfaneDB__ |
+| `BUILD_SHARED_LIBS` | `ON` | Build libprofanedb as a shared library, to embed __ProfaneDB__ |
 | `BUILD_PROFANEDB_SERVER` | `OFF` | Build __ProfaneDB__ gRPC server |
 | `BUILD_TESTS` | `OFF` | Build tests, run with `ctest` |
+| `PROTOBUF_PROTO_DIR` | found | Directory with `google/protobuf/*.proto`, which the tests load |

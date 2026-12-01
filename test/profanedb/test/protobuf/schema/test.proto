@@ -80,3 +80,29 @@ message RecursionChild {
 
   RecursionParent parent = 2;
 }
+
+// Repeated non-keyable messages are copied, not referenced
+message RepeatedNonKeyable {
+  int32 int_key = 1 [ (profanedb.protobuf.options).key = true ];
+  repeated NonKeyableNested.Nested items = 2;
+}
+
+// Every scalar shape survives a round trip
+message Scalars {
+  int32 int_key = 1 [ (profanedb.protobuf.options).key = true ];
+
+  enum Colour {
+    RED = 0;
+    GREEN = 1;
+    BLUE = 2;
+  }
+  Colour colour = 2;
+  repeated Colour colours = 3;
+  bytes data = 4;
+  double real = 5;
+  repeated string strings = 6;
+  oneof choice {
+    string text = 7;
+    uint64 number = 8;
+  }
+}

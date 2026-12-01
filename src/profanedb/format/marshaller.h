@@ -20,6 +20,8 @@
 #ifndef PROFANEDB_FORMAT_MARSHALLER_H
 #define PROFANEDB_FORMAT_MARSHALLER_H
 
+#include <memory>
+
 #include <profanedb/protobuf/storage.pb.h>
 
 namespace profanedb {
@@ -29,8 +31,10 @@ template<typename Message>
 class Marshaller
 {
 public:
+    virtual ~Marshaller() = default;
+
     virtual profanedb::protobuf::MessageTreeNode Marshal(const Message & message) = 0;
-    virtual const Message & Unmarshal(const profanedb::protobuf::StorableMessage & storable) = 0;
+    virtual std::unique_ptr<Message> Unmarshal(const profanedb::protobuf::StorableMessage & storable) = 0;
 };
 }
 }

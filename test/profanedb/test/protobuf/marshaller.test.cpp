@@ -6,44 +6,68 @@
 
 #include <profanedb/format/protobuf/marshaller.h>
 #include <profanedb/vault/rocksdb/storage.h>
+#include <profanedb/db.hpp>
 
 using profanedb::format::protobuf::Loader;
 using profanedb::format::Marshaller;
 using ProtobufMarshaller = profanedb::format::protobuf::Marshaller;
 using profanedb::vault::Storage;
 using profanedb::protobuf::MessageTreeNode;
+using profanedb::protobuf::Key;
 
 using RocksStorage = profanedb::vault::rocksdb::Storage;
 
 using google::protobuf::Message;
 
+namespace fs = boost::filesystem;
+
 struct Format
 {
+    // A fresh database for each test, removed afterwards
+    const fs::path dbPath = fs::temp_directory_path() / fs::unique_path("profanedb-test-%%%%-%%%%");
+    
     std::shared_ptr<Loader> loader;
     std::shared_ptr<ProtobufMarshaller> marshaller;
     std::shared_ptr<RocksStorage> storage;
+    std::unique_ptr< profanedb::Db<Message> > db;
     
     Format()
     {
         rocksdb::Options rocksOptions;
         rocksOptions.create_if_missing = true;
         
-        rocksdb::DB *rocks;
-        rocksdb::DB::Open(rocksOptions, TEST_DB_DIR, &rocks);
+        std::unique_ptr<rocksdb::DB> rocks;
+        rocksdb::Status status = rocksdb::DB::Open(rocksOptions, dbPath.string(), &rocks);
+        BOOST_REQUIRE_MESSAGE(status.ok(), status.ToString());
         
-        this->storage = std::make_shared<RocksStorage>(std::unique_ptr<rocksdb::DB>(rocks));
+        this->storage = std::make_shared<RocksStorage>(std::move(rocks));
         
-        auto includeSourceTree = new Loader::RootSourceTree({
-            PROTOBUF_PROTO_DIR, PROFANEDB_SRC_DIR});
-            
-        auto schemaSourceTree = new Loader::RootSourceTree({
-            PROFANEDB_SRC_DIR "/../test/profanedb/test/protobuf/schema"});
-            
         this->loader = std::make_shared<Loader>(
-            std::unique_ptr<Loader::RootSourceTree>(includeSourceTree),
-            std::unique_ptr<Loader::RootSourceTree>(schemaSourceTree));
+            std::make_unique<Loader::RootSourceTree>(std::vector<fs::path>{
+                PROTOBUF_PROTO_DIR, PROFANEDB_SRC_DIR}),
+            std::make_unique<Loader::RootSourceTree>(std::vector<fs::path>{
+                PROFANEDB_SRC_DIR "/../test/profanedb/test/protobuf/schema"}));
             
         this->marshaller = std::make_shared<ProtobufMarshaller>(storage, loader);
+        this->db = std::make_unique< profanedb::Db<Message> >(storage, marshaller);
+    }
+    
+    ~Format()
+    {
+        // RocksDB must be closed before its directory goes
+        db.reset();
+        marshaller.reset();
+        storage.reset();
+        fs::remove_all(dbPath);
+    }
+    
+    // Put then Get must give back the same message
+    void RoundTrip(const Message & message)
+    {
+        db->Put(message);
+        std::unique_ptr<Message> got = db->Get(marshaller->Marshal(message).message().key());
+        BOOST_REQUIRE(got);
+        BOOST_TEST(got->DebugString() == message.DebugString());
     }
 };
 
@@ -120,3 +144,64 @@ BOOST_AUTO_TEST_CASE(message_as_key)
 
 BOOST_AUTO_TEST_SUITE_END()
 #undef DEBUG_MESSAGE
+
+BOOST_FIXTURE_TEST_SUITE(roundtrip, Format)
+
+BOOST_AUTO_TEST_CASE(nonkeyable_nested)
+{
+    schema::NonKeyableNested message;
+    message.set_int_key(3);
+    message.mutable_nested_nonkeyable_message()->set_boolean(true);
+    RoundTrip(message);
+}
+
+BOOST_AUTO_TEST_CASE(keyable_nested)
+{
+    schema::KeyableNested message;
+    message.set_str_key("parent");
+    message.mutable_nested_keyable()->set_int_key(5);
+    RoundTrip(message);
+}
+
+BOOST_AUTO_TEST_CASE(repeated_keyable)
+{
+    schema::RecursionParent message;
+    message.set_int_key(1);
+    message.add_children()->set_int_key(2);
+    message.add_children()->set_int_key(3);
+    RoundTrip(message);
+}
+
+BOOST_AUTO_TEST_CASE(keyable_in_nonkeyable)
+{
+    schema::KeyableInNonkeyableNested message;
+    message.set_str_key("k");
+    message.mutable_nested_nonkeyable()->mutable_nested_keyable()->set_int_key(7);
+    RoundTrip(message);
+}
+
+BOOST_AUTO_TEST_CASE(repeated_nonkeyable)
+{
+    schema::RepeatedNonKeyable message;
+    message.set_int_key(3);
+    message.add_items()->set_boolean(true);
+    message.add_items()->set_boolean(false);
+    RoundTrip(message);
+}
+
+BOOST_AUTO_TEST_CASE(scalars)
+{
+    schema::Scalars message;
+    message.set_int_key(4);
+    message.set_colour(schema::Scalars::BLUE);
+    message.add_colours(schema::Scalars::GREEN);
+    message.add_colours(schema::Scalars::RED);
+    message.set_data(std::string("\0\xff", 2));
+    message.set_real(0.1);
+    message.add_strings("a");
+    message.add_strings("b");
+    message.set_number(42);
+    RoundTrip(message);
+}
+
+BOOST_AUTO_TEST_SUITE_END()

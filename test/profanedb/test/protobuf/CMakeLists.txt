@@ -26,8 +26,7 @@ foreach(Test ${Tests})
     
     target_compile_definitions(${Name} PRIVATE
         PROTOBUF_PROTO_DIR="${PROTOBUF_PROTO_DIR}"
-        PROFANEDB_SRC_DIR="${PROJECT_SOURCE_DIR}/src"
-        TEST_DB_DIR="${CMAKE_CURRENT_BINARY_DIR}/testdb")
+        PROFANEDB_SRC_DIR="${PROJECT_SOURCE_DIR}/src")
 
     add_test(NAME ${Name} COMMAND ${Name})
 endforeach()

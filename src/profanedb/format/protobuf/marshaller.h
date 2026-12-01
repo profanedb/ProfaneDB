@@ -20,6 +20,7 @@
 #ifndef PROFANEDB_FORMAT_PROTOBUF_MARSHALLER_H
 #define PROFANEDB_FORMAT_PROTOBUF_MARSHALLER_H
 
+#include <functional>
 #include <memory>
 
 #include <profanedb/protobuf/options.pb.h>
@@ -47,28 +48,36 @@ public:
         std::shared_ptr<Loader> loader);
     
     virtual profanedb::protobuf::MessageTreeNode Marshal(const google::protobuf::Message & message) override;
-    virtual const google::protobuf::Message & Unmarshal(const profanedb::protobuf::StorableMessage & storable) override;
-    
+    virtual std::unique_ptr<google::protobuf::Message> Unmarshal(const profanedb::protobuf::StorableMessage & storable) override;
+
 private:
     // Loader contains the schemaPool and normalizedPool
     const std::shared_ptr<Loader> loader;
-    
+
     // Because a StorableMessage only holds references to its children objects,
     // Storage is used to recursively retrieve them.
     const std::shared_ptr<profanedb::vault::Storage> storage;
-    
-    // Copy a Message, can't use MergeFrom because it checks Descriptors
-    void CopyMessage(
-        const google::protobuf::Message & from,
-        google::protobuf::Message * to);
 
-    // Copy a field from a message to another.
-    // Differs from MergeFrom because it doesn't check whether Descriptors match.
-    void CopyField(
-        const google::protobuf::FieldDescriptor * fromField,
+    // Called with the source and target of a field that is a profanedb.protobuf.Key
+    // on exactly one side, i.e. a reference to another stored message
+    using ReferenceHandler = std::function<void(const google::protobuf::Message & from,
+                                                google::protobuf::Message * to)>;
+
+    // Copy `from` into `to`, recursively, matching fields by number.
+    // `from` and `to` may come from different descriptor pools,
+    // which is why Protobuf's own MergeFrom can't be used.
+    static void Copy(
         const google::protobuf::Message & from,
-        google::protobuf::Message * to);
-    
+        google::protobuf::Message * to,
+        const ReferenceHandler & reference);
+
+    // Copy a non-message field
+    static void CopyScalar(
+        const google::protobuf::Message & from,
+        const google::protobuf::FieldDescriptor * fromField,
+        google::protobuf::Message * to,
+        const google::protobuf::FieldDescriptor * toField);
+
     // Convert a field from a message to a Key object
     profanedb::protobuf::Key FieldToKey(
         const google::protobuf::Message & message,

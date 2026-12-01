@@ -171,7 +171,11 @@ const FieldDescriptor * Loader::KeyField(const Descriptor * descriptor)
         
         if (key != nullptr)
             throw std::invalid_argument(std::string(descriptor->full_name()) + " has more than one key field");
-        
+
+        // Reflection iterates a map in no particular order, so equal maps could give different keys
+        if (descriptor->field(i)->is_map())
+            throw std::invalid_argument(std::string(descriptor->field(i)->full_name()) + " is a map, which cannot be a key");
+
         key = descriptor->field(i);
     }
     

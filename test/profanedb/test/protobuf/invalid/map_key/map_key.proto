@@ -1,0 +1,10 @@
+syntax = "proto3";
+
+package invalid;
+
+import "profanedb/protobuf/options.proto";
+
+// A map has no canonical order, so it cannot be a key
+message MapKey {
+  map<string, int32> key = 1 [ (profanedb.protobuf.options).key = true ];
+}

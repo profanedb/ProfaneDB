@@ -19,16 +19,32 @@
 
 #include "server.h"
 
+#include <csignal>
+#include <pthread.h>
+
 int main(int argc, char* argv[]) {
+    // Blocked before RocksDB and gRPC start their threads, which inherit the mask,
+    // so they are left for sigwait below rather than killing the process
+    sigset_t signals;
+    sigemptyset(&signals);
+    sigaddset(&signals, SIGINT);
+    sigaddset(&signals, SIGTERM);
+    pthread_sigmask(SIG_BLOCK, &signals, nullptr);
+
     try {
         profanedb::server::Config config(argc, argv);
-        
+
         // If help message was requested stop execution here
         if (config.ShowHelp())
             return 0;
-        
+
         profanedb::server::Server server(config);
-        server.Run();
+        server.Start();
+
+        int signal;
+        sigwait(&signals, &signal);
+        BOOST_LOG_TRIVIAL(info) << "Shutting down on signal " << signal;
+        // ~Server waits for requests in progress, then RocksDB is closed
     } catch (const boost::program_options::error & e) {
         std::cerr << e.what() << std::endl << "Run with --help for usage" << std::endl;
         return 2;

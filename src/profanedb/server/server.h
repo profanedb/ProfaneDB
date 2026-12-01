@@ -45,10 +45,12 @@ class Server
 {
 public:
     Server(const profanedb::server::Config & config);
+    // Shuts the server down, waiting for the requests in progress
     ~Server();
-    
-    void Run();
-    
+
+    // Returns once the server listens, requests are then handled on gRPC's threads
+    void Start();
+
     // The gRPC service, public so it can be tested in-process
     class DbServiceImpl : public profanedb::protobuf::Db::Service {
     public:
@@ -82,12 +84,11 @@ public:
     };
     
 private:
-    void HandleRpcs();
-    
-    std::unique_ptr<grpc::Server> server;
-    
+    // Before server, so it is destroyed after it
     std::unique_ptr<DbServiceImpl> service;
-    
+
+    std::unique_ptr<grpc::Server> server;
+
     const profanedb::server::Config & config;
 };
 

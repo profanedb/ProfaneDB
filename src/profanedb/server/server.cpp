@@ -73,7 +73,7 @@ Server::~Server()
         server->Shutdown();
 }
 
-void Server::Run()
+void Server::Start()
 {
     std::string address = config.Listen();
 
@@ -90,13 +90,6 @@ void Server::Run()
         throw std::runtime_error("Could not listen on " + address);
     
     BOOST_LOG_TRIVIAL(info) << "Server listening on " << address << std::endl;
-    
-    HandleRpcs();
-}
-
-void Server::HandleRpcs()
-{
-    server->Wait();
 }
 
 Server::DbServiceImpl::DbServiceImpl(

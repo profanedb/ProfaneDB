@@ -20,6 +20,7 @@
 #include "loader.h"
 
 #include <algorithm>
+#include <set>
 
 using boost::filesystem::path;
 using boost::filesystem::recursive_directory_iterator;
@@ -70,24 +71,37 @@ Loader::Loader(
 {
     std::vector<std::string> normalizedFiles;
 
+    // A directory reached again, through a symlink loop or a second link to it,
+    // would load its files again under another name, and fail on duplicate definitions
+    std::set<path> visited;
+
     // Just in case schema is defined in more than one place
     for (const auto & path: schemaSourceTree->paths) {
-        
+        if (!visited.insert(boost::filesystem::canonical(path)).second)
+            continue;
+
         BOOST_LOG_TRIVIAL(debug) << "Loading schema at " << path.string();
-        
+
         // Iterate through all files in that mapped path
-        for (const auto & file: recursive_directory_iterator(path, directory_options::follow_directory_symlink)) {
-            
-            // Only consider files ending in .proto
-            if (file.path().extension() != ".proto")
+        for (recursive_directory_iterator file(path, directory_options::follow_directory_symlink), end;
+             file != end; ++file) {
+
+            if (boost::filesystem::is_directory(file->path())) {
+                if (!visited.insert(boost::filesystem::canonical(file->path())).second)
+                    file.disable_recursion_pending();
                 continue;
-            
+            }
+
+            // Only consider files ending in .proto
+            if (file->path().extension() != ".proto")
+                continue;
+
             // Its path for Protobuf must be relative to the mapping
             const FileDescriptor * fileDescriptor
-                = schemaPool.FindFileByName(file.path().lexically_relative(path).string());
-            
+                = schemaPool.FindFileByName(file->path().lexically_relative(path).string());
+
             if (fileDescriptor == nullptr)
-                throw std::runtime_error("Could not load " + file.path().string());
+                throw std::runtime_error("Could not load " + file->path().string());
             
             // Nested keyable messages are replaced with their Key
             FileDescriptorProto normalizedProto;
@@ -97,7 +111,7 @@ Loader::Loader(
             BOOST_LOG_TRIVIAL(trace) << std::endl << normalizedProto.DebugString();
             
             if (!normalizedDescriptorDb.Add(normalizedProto))
-                throw std::runtime_error("Could not normalize " + file.path().string());
+                throw std::runtime_error("Could not normalize " + file->path().string());
 
             normalizedFiles.push_back(normalizedProto.name());
         }

@@ -149,14 +149,18 @@ BOOST_AUTO_TEST_CASE(no_key_field)
 BOOST_AUTO_TEST_SUITE_END()
 #undef DEBUG_MESSAGE
 
-// Build a Loader for one of the schema directories in invalid/
-static void LoadInvalid(const std::string & directory)
+static void Load(const fs::path & schema)
 {
     Loader loader(
         std::make_unique<Loader::RootSourceTree>(std::vector<fs::path>{
             PROTOBUF_PROTO_DIR, PROFANEDB_SRC_DIR}),
-        std::make_unique<Loader::RootSourceTree>(std::vector<fs::path>{
-            PROFANEDB_SRC_DIR "/../test/profanedb/test/protobuf/invalid/" + directory}));
+        std::make_unique<Loader::RootSourceTree>(std::vector<fs::path>{schema}));
+}
+
+// Build a Loader for one of the schema directories in invalid/
+static void LoadInvalid(const std::string & directory)
+{
+    Load(PROFANEDB_SRC_DIR "/../test/profanedb/test/protobuf/invalid/" + directory);
 }
 
 BOOST_AUTO_TEST_SUITE(loader)
@@ -179,6 +183,22 @@ BOOST_AUTO_TEST_CASE(two_keys)
 BOOST_AUTO_TEST_CASE(map_key)
 {
     BOOST_CHECK_THROW(LoadInvalid("map_key"), std::invalid_argument);
+}
+
+// Made here, as git can't be trusted with a symlink loop
+BOOST_AUTO_TEST_CASE(symlinks)
+{
+    const fs::path schema = fs::temp_directory_path() / fs::unique_path("profanedb-schema-%%%%-%%%%");
+    fs::create_directories(schema / "sub");
+    fs::copy_file(PROFANEDB_SRC_DIR "/../test/profanedb/test/protobuf/schema/nested.proto",
+                  schema / "sub" / "nested.proto");
+    fs::create_directory_symlink(".", schema / "loop");
+    fs::create_directory_symlink("sub", schema / "alias");
+
+    // Each reaches nested.proto again, under another name
+    BOOST_CHECK_NO_THROW(Load(schema));
+
+    fs::remove_all(schema);
 }
 
 BOOST_AUTO_TEST_SUITE_END()

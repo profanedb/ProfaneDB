@@ -22,6 +22,7 @@
 #include <charconv>
 
 #include <google/protobuf/io/coded_stream.h>
+#include <google/protobuf/text_format.h>
 #include <google/protobuf/io/zero_copy_stream_impl_lite.h>
 
 using google::protobuf::Message;
@@ -55,6 +56,16 @@ static bool IsKey(const Descriptor * descriptor)
     return descriptor->full_name() == Key::descriptor()->full_name();
 }
 
+// Nothing but the key is set: a reference to a stored message, not a new version of it
+static bool IsKeyOnly(const Message & message)
+{
+    std::vector< const FieldDescriptor * > setFields;
+    message.GetReflection()->ListFields(message, &setFields);
+    
+    return setFields.empty()
+        || (setFields.size() == 1 && setFields[0] == Loader::KeyField(message.GetDescriptor()));
+}
+
 MessageTreeNode Marshaller::Marshal(const Message & message)
 {
     BOOST_LOG_TRIVIAL(debug) << "Marshalling message " << message.GetTypeName();
@@ -82,8 +93,10 @@ MessageTreeNode Marshaller::Marshal(const Message & message)
         if (!key->ParseFromString(nestedMessageTree.message().key().SerializeAsString()))
             throw std::runtime_error("Could not set key of " + nestedMessageTree.message().key().message_type());
         
-        // Because of recursion, the caller eventually gets back the whole tree
-        *messageTree.add_children() = std::move(nestedMessageTree);
+        // Because of recursion, the caller eventually gets back the whole tree.
+        // A key-only message must not overwrite the stored one it refers to.
+        if (!IsKeyOnly(nested))
+            *messageTree.add_children() = std::move(nestedMessageTree);
     });
     
     if (!messageTree.mutable_message()->mutable_payload()->PackFrom(*normalizedMessage))
@@ -94,7 +107,16 @@ MessageTreeNode Marshaller::Marshal(const Message & message)
 
 std::unique_ptr<Message> Marshaller::Unmarshal(const StorableMessage & storable)
 {
+    std::set<std::string> path;
+    return this->Unmarshal(storable, path);
+}
+
+std::unique_ptr<Message> Marshaller::Unmarshal(
+    const StorableMessage & storable,
+    std::set<std::string> & path)
+{
     const std::string & type = storable.key().message_type();
+    const std::string id = storable.key().SerializeAsString();
     
     // StorableMessage payload contains the serialized normalized message,
     // as previously stored into the DB
@@ -107,21 +129,92 @@ std::unique_ptr<Message> Marshaller::Unmarshal(const StorableMessage & storable)
     std::unique_ptr<Message> originalMessage(
         this->loader->CreateMessage(Loader::SCHEMA, type)->New());
     
+    path.insert(id);
+    
     // Every Key is a separate normalized message to be retrieved
-    Copy(*normalizedMessage, originalMessage.get(), [this, &type](const Message & key, Message * nested) {
+    Copy(*normalizedMessage, originalMessage.get(), [this, &type, &path](const Message & key, Message * nested) {
         Key nestedKey;
         if (!nestedKey.ParseFromString(key.SerializeAsString()))
             throw std::runtime_error("Could not parse reference in " + type);
         
-        std::optional<StorableMessage> stored = this->storage->Retrieve(nestedKey);
-        if (!stored)
-            throw std::runtime_error(type + " references a missing " + nestedKey.message_type());
+        // A cycle, or a message deleted since, reads back with only its key,
+        // which Put treats as a reference again
+        std::optional<StorableMessage> stored;
+        if (path.count(nestedKey.SerializeAsString()) == 0)
+            stored = this->storage->Retrieve(nestedKey);
         
-        // Both come from the schema pool, so CopyFrom is safe here
-        nested->CopyFrom(*this->Unmarshal(*stored));
+        if (stored)
+            // Both come from the schema pool, so CopyFrom is safe here
+            nested->CopyFrom(*this->Unmarshal(*stored, path));
+        else
+            KeyToStub(nestedKey, nested);
     });
     
+    path.erase(id);
+    
     return originalMessage;
+}
+
+// The reverse of ValueToKey: set (or add, if repeated) one value of the key field
+static void KeyToValue(
+    const std::string & value,
+    const FieldDescriptor * fd,
+    Message * message)
+{
+    const Reflection * reflection = message->GetReflection();
+    bool parsed = true;
+    
+    switch (fd->cpp_type()) {
+        case FieldDescriptor::CPPTYPE_STRING:
+            if (fd->is_repeated())
+                reflection->AddString(message, fd, value);
+            else
+                reflection->SetString(message, fd, value);
+            break;
+        case FieldDescriptor::CPPTYPE_MESSAGE:
+            parsed = (fd->is_repeated() ? reflection->AddMessage(message, fd)
+                                        : reflection->MutableMessage(message, fd))->ParseFromString(value);
+            break;
+        default:
+            // Numbers, enum numbers, and 1/0 for bool all read as text format
+            parsed = google::protobuf::TextFormat::ParseFieldValueFromString(value, fd, message);
+    }
+    
+    if (!parsed)
+        throw std::runtime_error("Could not parse key value of " + std::string(fd->full_name()));
+}
+
+void Marshaller::KeyToStub(const Key & key, Message * stub)
+{
+    const FieldDescriptor * fd = stub->GetDescriptor()->FindFieldByName(key.field());
+    if (fd == nullptr)
+        throw std::runtime_error(key.message_type() + " has no key field " + key.field());
+    
+    if (!fd->is_repeated()) {
+        KeyToValue(key.value(), fd, stub);
+        return;
+    }
+    
+    // Undo FieldToKey: every element starts with $, \ escapes the next character
+    std::string element;
+    bool escaped = false, started = false;
+    for (char c: key.value()) {
+        if (escaped) {
+            element += c;
+            escaped = false;
+        } else if (c == '\\') {
+            escaped = true;
+        } else if (c == '$') {
+            if (started)
+                KeyToValue(element, fd, stub);
+            element.clear();
+            started = true;
+        } else {
+            element += c;
+        }
+    }
+    if (started)
+        KeyToValue(element, fd, stub);
 }
 
 void Marshaller::Copy(

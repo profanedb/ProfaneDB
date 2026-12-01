@@ -167,7 +167,14 @@ Status Server::DbServiceImpl::Delete(ServerContext * context, const DelReq * req
 {
     BOOST_LOG_TRIVIAL(debug) << "DELETE request from " << context->peer();
     
-    return Status(grpc::StatusCode::UNIMPLEMENTED, "Delete is not implemented yet");
+    return Handle([&]() -> Status {
+        // Throws std::invalid_argument for a type not in the schema
+        this->loader->GetDescriptor(Loader::SCHEMA, request->key().message_type());
+        
+        this->profane->Delete(request->key());
+        
+        return Status::OK;
+    });
 }
 
 }

@@ -127,7 +127,21 @@ BOOST_AUTO_TEST_CASE(keyable_nested)
     
     DEBUG_MESSAGE
 
-    BOOST_TEST("11290142" == tree.children()[0].message().key().value());
+    // Only its key is set: a reference, not stored again
+    BOOST_TEST(tree.children().empty());
+}
+
+BOOST_AUTO_TEST_CASE(keyable_nested_with_data)
+{
+    schema::Owner message;
+    message.set_int_key(1);
+    message.mutable_scalars()->set_int_key(11290142);
+    message.mutable_scalars()->set_real(0.5);
+    
+    DEBUG_MESSAGE
+
+    BOOST_REQUIRE(tree.children_size() == 1);
+    BOOST_TEST("11290142" == tree.children(0).message().key().value());
 }
 
 BOOST_AUTO_TEST_CASE(message_as_key)
@@ -302,6 +316,99 @@ BOOST_AUTO_TEST_CASE(explicit_key_field)
     message.mutable_other()->set_message_type("schema.KeyInt");
     message.mutable_other()->set_value("1");
     RoundTrip(message);
+}
+
+BOOST_AUTO_TEST_CASE(key_only_stubs)
+{
+    // Nested messages with only their key are references: not stored,
+    // and read back from the key alone
+    schema::Owner message;
+    message.set_int_key(1);
+    message.mutable_scalars()->set_int_key(0);
+    message.mutable_repeated_key()->add_int_key_repeated("x$y");
+    message.mutable_repeated_key()->add_int_key_repeated("z\\");
+    message.mutable_enum_key()->set_colour(schema::Scalars::BLUE);
+    message.mutable_message_key()->mutable_message_key()->set_str("s");
+    RoundTrip(message);
+}
+
+BOOST_AUTO_TEST_CASE(nested_with_data_is_stored)
+{
+    schema::Owner owner;
+    owner.set_int_key(1);
+    owner.mutable_scalars()->set_int_key(4);
+    owner.mutable_scalars()->set_real(0.5);
+    db->Put(owner);
+    
+    std::unique_ptr<Message> scalars = db->Get(marshaller->Marshal(owner.scalars()).message().key());
+    BOOST_REQUIRE(scalars);
+    BOOST_TEST(scalars->DebugString() == owner.scalars().DebugString());
+}
+
+BOOST_AUTO_TEST_CASE(key_only_does_not_overwrite)
+{
+    schema::Scalars scalars;
+    scalars.set_int_key(4);
+    scalars.set_real(0.5);
+    Key scalarsKey = db->Put(scalars);
+    
+    schema::Owner owner;
+    owner.set_int_key(1);
+    owner.mutable_scalars()->set_int_key(4);
+    Key ownerKey = db->Put(owner);
+    
+    BOOST_TEST(db->Get(scalarsKey)->DebugString() == scalars.DebugString());
+    
+    // The reference resolves to the stored message
+    *owner.mutable_scalars() = scalars;
+    BOOST_TEST(db->Get(ownerKey)->DebugString() == owner.DebugString());
+}
+
+BOOST_AUTO_TEST_CASE(cycle)
+{
+    schema::RecursionParent parent;
+    parent.set_int_key(1);
+    schema::RecursionChild * child = parent.add_children();
+    child->set_int_key(2);
+    child->mutable_parent()->set_int_key(1);
+    RoundTrip(parent);
+    
+    // From the child: the parent is resolved, the child within it is a stub
+    schema::RecursionChild expected;
+    expected.set_int_key(2);
+    expected.mutable_parent()->set_int_key(1);
+    expected.mutable_parent()->add_children()->set_int_key(2);
+    
+    std::unique_ptr<Message> got = db->Get(marshaller->Marshal(*child).message().key());
+    BOOST_REQUIRE(got);
+    BOOST_TEST(got->DebugString() == expected.DebugString());
+}
+
+BOOST_AUTO_TEST_CASE(delete_message)
+{
+    schema::KeyInt message;
+    message.set_int_key(9);
+    Key key = db->Put(message);
+    
+    db->Delete(key);
+    BOOST_TEST(!db->Get(key));
+    
+    // Deleting again is not an error
+    db->Delete(key);
+}
+
+BOOST_AUTO_TEST_CASE(deleted_reference_reads_as_stub)
+{
+    schema::Owner owner;
+    owner.set_int_key(1);
+    owner.mutable_scalars()->set_int_key(4);
+    owner.mutable_scalars()->set_real(0.5);
+    Key ownerKey = db->Put(owner);
+    
+    db->Delete(marshaller->Marshal(owner.scalars()).message().key());
+    
+    owner.mutable_scalars()->clear_real();
+    BOOST_TEST(db->Get(ownerKey)->DebugString() == owner.DebugString());
 }
 
 BOOST_AUTO_TEST_CASE(scalars)

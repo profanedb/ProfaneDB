@@ -33,7 +33,8 @@ class Storage : public profanedb::vault::Storage
 public:
     Storage(std::unique_ptr<::rocksdb::DB> rocksDb);
     
-    virtual void Store(const profanedb::protobuf::StorableMessage & storable) override;
+    virtual void Store(const std::vector<profanedb::protobuf::StorableMessage> & batch) override;
+    virtual void Delete(const profanedb::protobuf::Key & key) override;
     virtual std::optional<profanedb::protobuf::StorableMessage> Retrieve(const profanedb::protobuf::Key & key) const override;
     
 private:

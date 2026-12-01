@@ -22,6 +22,7 @@
 
 #include <functional>
 #include <memory>
+#include <set>
 
 #include <profanedb/protobuf/options.pb.h>
 #include <profanedb/vault/storage.h>
@@ -58,6 +59,16 @@ private:
     // Storage is used to recursively retrieve them.
     const std::shared_ptr<profanedb::vault::Storage> storage;
 
+    // `path` holds the keys being unmarshalled further up, to detect cycles
+    std::unique_ptr<google::protobuf::Message> Unmarshal(
+        const profanedb::protobuf::StorableMessage & storable,
+        std::set<std::string> & path);
+    
+    // Fill `stub` with just the key field `key` refers to
+    static void KeyToStub(
+        const profanedb::protobuf::Key & key,
+        google::protobuf::Message * stub);
+    
     // Called with the source and target of a field that is a profanedb.protobuf.Key
     // on exactly one side, i.e. a reference to another stored message
     using ReferenceHandler = std::function<void(const google::protobuf::Message & from,

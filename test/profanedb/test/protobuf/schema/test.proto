@@ -30,7 +30,7 @@ message NonKeyableNested {
   Nested nested_nonkeyable_message = 2;
 }
 
-// `nested_keyable` should be in root MessageTree children
+// `nested_keyable` only has its key, so it is a reference, not a MessageTree child
 message KeyableNested {
   string str_key = 1 [ (profanedb.protobuf.options).key = true ];
   
@@ -115,4 +115,14 @@ message EnumKey {
 message ExplicitKey {
   int32 int_key = 1 [ (profanedb.protobuf.options).key = true ];
   profanedb.protobuf.Key other = 2;
+}
+
+// A nested keyable message with more than its key is stored as well,
+// with only its key it is a reference to the stored one
+message Owner {
+  int32 int_key = 1 [ (profanedb.protobuf.options).key = true ];
+  Scalars scalars = 2;
+  RepeatedKeyStr repeated_key = 3;
+  EnumKey enum_key = 4;
+  MessageAsKey message_key = 5;
 }

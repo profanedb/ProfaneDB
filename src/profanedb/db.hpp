@@ -21,6 +21,7 @@
 #define PROFANEDB_DB_H
 
 #include <memory>
+#include <vector>
 
 #include <profanedb/protobuf/storage.pb.h>
 
@@ -63,27 +64,33 @@ public:
         
         BOOST_LOG_TRIVIAL(debug) << "Storing " << messageTree.message().key().message_type();
         
-        this->StoreMessageTree(messageTree);
+        // One batch, so a failure can't leave children stored without their parent
+        std::vector<protobuf::StorableMessage> batch;
+        FlattenMessageTree(messageTree, batch);
+        this->storage->Store(batch);
         
         return messageTree.message().key();
     }
     
-    bool Delete(const protobuf::Key & key)
+    // Only the message under key goes: messages it references stay,
+    // and references to it read back with just the key set
+    void Delete(const protobuf::Key & key)
     {
         BOOST_LOG_TRIVIAL(debug) << "Deleting " << key.message_type();
-        // TODO
+        
+        this->storage->Delete(key);
     }
 
 protected:
-    // Store a message tree recursively
-    void StoreMessageTree(const protobuf::MessageTreeNode & messageTree)
+    // Children before their parent, so the root wins if it also appears as a child
+    static void FlattenMessageTree(
+        const protobuf::MessageTreeNode & messageTree,
+        std::vector<protobuf::StorableMessage> & batch)
     {
-        // Traverse all children messages...
         for (const auto & child: messageTree.children())
-            this->StoreMessageTree(child);
+            FlattenMessageTree(child, batch);
         
-        // ... and store from the last nested ones to the root
-        this->storage->Store(messageTree.message());
+        batch.push_back(messageTree.message());
     }
 
 private:

@@ -21,6 +21,7 @@
 #define PROFANEDB_VAULT_STORAGE_H
 
 #include <optional>
+#include <vector>
 
 #include <profanedb/protobuf/storage.pb.h>
 
@@ -32,8 +33,13 @@ class Storage {
 public:
     virtual ~Storage() = default;
 
-    // Both throw std::runtime_error when the underlying store fails
-    virtual void Store(const protobuf::StorableMessage & storable) = 0;
+    // All throw std::runtime_error when the underlying store fails
+    
+    // Store all messages or none, later ones overwrite earlier ones with the same key
+    virtual void Store(const std::vector<protobuf::StorableMessage> & batch) = 0;
+    
+    // Deleting a key that is not stored is not an error
+    virtual void Delete(const protobuf::Key & key) = 0;
 
     // std::nullopt when nothing is stored under key
     virtual std::optional<protobuf::StorableMessage> Retrieve(const protobuf::Key & key) const = 0;

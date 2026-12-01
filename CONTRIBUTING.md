@@ -22,5 +22,6 @@ I'm already starting to work on this as I myself left the codebase very messy...
 
 ## Tests
 
-I will setup tests and GitLab CI
-(shame on me for not doing it at the very first stage)
+Tests use Boost.Test and run with `ctest` (see the README for the build).
+GitHub Actions builds and tests every push to `master` and every pull request,
+on Linux and macOS, and once more under AddressSanitizer.

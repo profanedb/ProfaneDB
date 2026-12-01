@@ -225,6 +225,7 @@ BOOST_AUTO_TEST_CASE(keyable_in_nonkeyable)
     schema::KeyableInNonkeyableNested message;
     message.set_str_key("k");
     message.mutable_nested_nonkeyable()->mutable_nested_keyable()->set_int_key(7);
+    message.mutable_nested_nonkeyable()->mutable_nested_keyable()->set_name("stored, not a stub");
     RoundTrip(message);
 }
 

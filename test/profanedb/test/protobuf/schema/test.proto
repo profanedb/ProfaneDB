@@ -54,6 +54,7 @@ message KeyableInNonkeyableNested {
   message NonkeyableNested {
     message KeyableNested {
       int64 int_key = 1 [ (profanedb.protobuf.options).key = true ];
+      string name = 2;
     }
     KeyableNested nested_keyable = 1;
   }

@@ -129,6 +129,9 @@ Status Server::DbServiceImpl::Get(ServerContext * context, const GetReq * reques
     BOOST_LOG_TRIVIAL(debug) << "GET request from " << context->peer();
     
     return Handle([&]() -> Status {
+        // Throws std::invalid_argument for a type not in the schema
+        this->loader->GetDescriptor(Loader::SCHEMA, request->key().message_type());
+        
         std::unique_ptr<Message> message = this->profane->Get(request->key());
         if (!message)
             return Status(grpc::StatusCode::NOT_FOUND, request->key().message_type() + " not found");

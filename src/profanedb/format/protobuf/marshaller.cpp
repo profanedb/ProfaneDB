@@ -69,7 +69,6 @@ static bool IsKeyOnly(const Message & message)
 MessageTreeNode Marshaller::Marshal(const Message & message)
 {
     BOOST_LOG_TRIVIAL(debug) << "Marshalling message " << message.GetTypeName();
-    BOOST_LOG_TRIVIAL(trace) << std::endl << message.DebugString();
     
     MessageTreeNode messageTree;
     

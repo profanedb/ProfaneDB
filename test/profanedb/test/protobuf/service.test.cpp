@@ -126,7 +126,17 @@ BOOST_AUTO_TEST_CASE(every_shape)
     explicitKey->set_int_key(8);
     explicitKey->mutable_other()->set_message_type("schema.KeyInt");
     
+    auto maps = std::make_unique<schema::Maps>();
+    maps->set_int_key(6);
+    (*maps->mutable_scalars())["a"] = 1;
+    (*maps->mutable_scalars())["b"] = 2;
+    (*maps->mutable_keyable())["x"].set_int_key(5);
+    (*maps->mutable_keyable())["x"].set_real(1.5);
+    (*maps->mutable_keyable())["y"].set_int_key(7);
+    (*maps->mutable_keyable())["y"].set_text("y");
+
     messages.push_back(std::move(scalars));
+    messages.push_back(std::move(maps));
     messages.push_back(std::move(owner));
     messages.push_back(std::move(parent));
     messages.push_back(std::move(inNonkeyable));

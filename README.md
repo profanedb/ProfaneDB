@@ -46,6 +46,8 @@ A field whose type has a key (`field_five_nested` above) is stored as a referenc
   comes back with only its key field set. So a `Put` of what `Get` returned never overwrites data.
 - `Delete` removes only the message under the given key. Deleting a missing key is not an error.
 
+Repeated fields and map values of a type with a key are references too, one per element.
+
 A `Put` writes the message and everything it embeds in one atomic batch.
 
 ### Keys
@@ -56,6 +58,7 @@ strings and bytes as they are, messages in deterministic wire format.
 A repeated key puts `$` before each element, and `\` before any `$` or `\` within an element.
 
 A key at its default value (`0`, `""`) is a valid key.
+A map cannot be a key, as it has no canonical order: such a schema is rejected at startup.
 
 ### CLI parameters
 

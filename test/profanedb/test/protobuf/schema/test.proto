@@ -129,3 +129,10 @@ message Owner {
   MessageAsKey message_key = 5;
   ExternalNested external = 6; // From another schema file
 }
+
+// Map values of a keyable type are references, like any other field
+message Maps {
+  int32 int_key = 1 [ (profanedb.protobuf.options).key = true ];
+  map<string, Scalars> keyable = 2;
+  map<string, int32> scalars = 3;
+}

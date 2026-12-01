@@ -176,6 +176,11 @@ BOOST_AUTO_TEST_CASE(two_keys)
     BOOST_CHECK_THROW(LoadInvalid("two_keys"), std::invalid_argument);
 }
 
+BOOST_AUTO_TEST_CASE(map_key)
+{
+    BOOST_CHECK_THROW(LoadInvalid("map_key"), std::invalid_argument);
+}
+
 BOOST_AUTO_TEST_SUITE_END()
 
 BOOST_FIXTURE_TEST_SUITE(roundtrip, Format)
@@ -363,6 +368,30 @@ BOOST_AUTO_TEST_CASE(scalars)
     message.add_strings("b");
     message.set_number(42);
     RoundTrip(message);
+}
+
+BOOST_AUTO_TEST_CASE(maps)
+{
+    schema::Maps message;
+    message.set_int_key(1);
+    (*message.mutable_scalars())["a"] = 1;
+    (*message.mutable_scalars())["b"] = 2;
+
+    // One stored with its data, one a reference to a message stored before
+    schema::Scalars referenced;
+    referenced.set_int_key(3);
+    referenced.set_real(0.5);
+    db->Put(referenced);
+
+    (*message.mutable_keyable())["stored"].set_int_key(2);
+    (*message.mutable_keyable())["stored"].add_strings("s");
+    (*message.mutable_keyable())["reference"].set_int_key(3);
+    Key key = db->Put(message);
+
+    (*message.mutable_keyable())["reference"] = referenced;
+    std::unique_ptr<Message> got = db->Get(key);
+    BOOST_REQUIRE(got);
+    BOOST_TEST(got->DebugString() == message.DebugString());
 }
 
 // The gRPC server calls Db from several threads at once

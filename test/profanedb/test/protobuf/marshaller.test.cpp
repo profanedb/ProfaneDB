@@ -3,6 +3,9 @@
 
 #include "fixture.h"
 
+#include <atomic>
+#include <thread>
+
 #include <profanedb/test/protobuf/schema/nested.pb.h>
 
 
@@ -264,6 +267,7 @@ BOOST_AUTO_TEST_CASE(key_only_stubs)
     message.mutable_repeated_key()->add_int_key_repeated("z\\");
     message.mutable_enum_key()->set_colour(schema::Scalars::BLUE);
     message.mutable_message_key()->mutable_message_key()->set_str("s");
+    message.mutable_external()->set_field_one_double(0.25);
     RoundTrip(message);
 }
 
@@ -359,6 +363,53 @@ BOOST_AUTO_TEST_CASE(scalars)
     message.add_strings("b");
     message.set_number(42);
     RoundTrip(message);
+}
+
+// The gRPC server calls Db from several threads at once; CI runs this under ThreadSanitizer
+BOOST_AUTO_TEST_CASE(concurrent)
+{
+    // Boost.Test assertions are not thread-safe, so threads only count failures
+    std::atomic<int> failures = 0;
+    std::vector<std::thread> threads;
+
+    for (int t = 0; t < 8; t++)
+        threads.emplace_back([&, t]() {
+            for (int i = 0; i < 25; i++) {
+                const int key = t * 1000 + i;
+
+                schema::Owner owner;
+                owner.set_int_key(key);
+                owner.mutable_scalars()->set_int_key(key);
+                owner.mutable_scalars()->set_real(t + i / 100.0);
+                owner.mutable_external()->set_field_one_double(key);
+
+                schema::RecursionParent parent;
+                parent.set_int_key(key);
+                schema::RecursionChild * child = parent.add_children();
+                child->set_int_key(key);
+                child->mutable_parent()->set_int_key(key);
+
+                try {
+                    for (const Message * message: {(const Message *) &owner, (const Message *) &parent}) {
+                        Key stored = db->Put(*message);
+                        std::unique_ptr<Message> got = db->Get(stored);
+                        if (!got || got->DebugString() != message->DebugString())
+                            failures++;
+
+                        db->Delete(stored);
+                        if (db->Get(stored))
+                            failures++;
+                    }
+                } catch (const std::exception &) {
+                    failures++;
+                }
+            }
+        });
+
+    for (auto & thread: threads)
+        thread.join();
+
+    BOOST_TEST(failures == 0);
 }
 
 BOOST_AUTO_TEST_SUITE_END()

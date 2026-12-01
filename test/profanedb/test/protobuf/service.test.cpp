@@ -105,6 +105,7 @@ BOOST_AUTO_TEST_CASE(every_shape)
     owner->mutable_repeated_key()->add_int_key_repeated("x$y");
     owner->mutable_enum_key()->set_colour(schema::Scalars::GREEN);
     owner->mutable_message_key()->mutable_message_key()->set_int_(3);
+    owner->mutable_external()->set_field_one_double(0.5);
     
     auto parent = std::make_unique<schema::RecursionParent>();
     parent->set_int_key(1);

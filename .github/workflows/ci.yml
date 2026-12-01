@@ -17,6 +17,8 @@ jobs:
           - os: macos-latest
           - os: ubuntu-latest
             sanitizer: address
+          - os: ubuntu-latest
+            sanitizer: thread
     env:
       # CMake initialises its flags from these on the first configure
       CXXFLAGS: ${{ matrix.sanitizer && format('-fsanitize={0} -fno-omit-frame-pointer', matrix.sanitizer) || '' }}

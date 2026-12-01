@@ -29,15 +29,15 @@ struct Format
         rocksOptions.create_if_missing = true;
         
         rocksdb::DB *rocks;
-        rocksdb::DB::Open(rocksOptions, "/tmp/profane", &rocks);
+        rocksdb::DB::Open(rocksOptions, TEST_DB_DIR, &rocks);
         
         this->storage = std::make_shared<RocksStorage>(std::unique_ptr<rocksdb::DB>(rocks));
         
         auto includeSourceTree = new Loader::RootSourceTree({
-            "/usr/include", "/home/giorgio/Documents/ProfaneDB/ProfaneDB/src"});
+            PROTOBUF_PROTO_DIR, PROFANEDB_SRC_DIR});
             
         auto schemaSourceTree = new Loader::RootSourceTree({
-            "/home/giorgio/Documents/ProfaneDB/ProfaneDB/test/profanedb/test/protobuf/schema"});
+            PROFANEDB_SRC_DIR "/../test/profanedb/test/protobuf/schema"});
             
         this->loader = std::make_shared<Loader>(
             std::unique_ptr<Loader::RootSourceTree>(includeSourceTree),

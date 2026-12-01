@@ -13,10 +13,13 @@ option(BUILD_SHARED_LIBS "Build libprofanedb.so, to embed ProfaneDB" ON)
 option(BUILD_PROFANEDB_SERVER "Build ProfaneDB gRPC server" OFF)
 option(BUILD_TESTS "Build ProfaneDB tests" OFF)
 
-# Even tests will need to include file from here
-include_directories(${CMAKE_CURRENT_BINARY_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/src)
-# same with profanedb/protobuf objects
-set(PROTOBUF_IMPORT_DIRS ${PROTOBUF_IMPORT_DIRS} ${CMAKE_CURRENT_SOURCE_DIR}/src)
+# Here, so its imported targets (protobuf::protoc) are visible in every directory
+find_package(Protobuf CONFIG REQUIRED)
+# Its CMake version file only accepts the runtime major (7 for 34.x), so check here.
+# ErrorCollector::RecordError needs 22; only 34 has been tested.
+if(Protobuf_VERSION VERSION_LESS 22)
+    message(FATAL_ERROR "ProfaneDB needs protobuf 22 or later, found ${Protobuf_VERSION}")
+endif()
 
 add_subdirectory(src)
 

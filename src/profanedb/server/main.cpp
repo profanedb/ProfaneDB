@@ -43,6 +43,8 @@ int main(int argc, char* argv[]) {
 
         int signal;
         sigwait(&signals, &signal);
+        // A second one, while a stuck request holds up shutdown, kills the process
+        pthread_sigmask(SIG_UNBLOCK, &signals, nullptr);
         BOOST_LOG_TRIVIAL(info) << "Shutting down on signal " << signal;
         // ~Server waits for requests in progress, then RocksDB is closed
     } catch (const boost::program_options::error & e) {

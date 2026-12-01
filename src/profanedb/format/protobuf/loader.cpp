@@ -21,7 +21,7 @@
 
 using boost::filesystem::path;
 using boost::filesystem::recursive_directory_iterator;
-using boost::filesystem::symlink_option;
+using boost::filesystem::directory_options;
 
 using google::protobuf::io::ZeroCopyInputStream;
 using google::protobuf::compiler::SourceTreeDescriptorDatabase;
@@ -48,14 +48,13 @@ Loader::RootSourceTree::RootSourceTree(std::vector<path> paths)
         throw std::runtime_error("Mapping is empty");
     
     for (const auto & path: paths) {
+        if (!boost::filesystem::is_directory(path))
+            throw std::runtime_error(path.string() + " is not a directory");
+
         this->MapPath("", path.string());
         
         BOOST_LOG_TRIVIAL(debug) << "Mapping " << path.string();
     }
-    
-    ZeroCopyInputStream * inputStream = this->Open("");
-    if (inputStream == nullptr)
-        throw std::runtime_error(this->GetLastErrorMessage());
 }
 
 Loader::Loader(
@@ -83,7 +82,7 @@ Loader::Loader(
         BOOST_LOG_TRIVIAL(debug) << "Loading schema at " << path.string();
         
         // Iterate through all files in that mapped path
-        for (const auto & file: recursive_directory_iterator(path, symlink_option::recurse)) {
+        for (const auto & file: recursive_directory_iterator(path, directory_options::follow_directory_symlink)) {
             
             // Only consider files ending in .proto
             // TODO This might be configured differently
@@ -208,22 +207,22 @@ const Message * Loader::CreateMessage(PoolType poolType, std::string typeName)
           this->GetDescriptor(poolType, typeName));
 }
 
-void Loader::BoostLogErrorCollector::AddError(
-    const std::string & filename,
-    const std::string & element_name,
+void Loader::BoostLogErrorCollector::RecordError(
+    absl::string_view filename,
+    absl::string_view element_name,
     const Message * descriptor,
     DescriptorPool::ErrorCollector::ErrorLocation location,
-    const std::string & message)
+    absl::string_view message)
 {
     BOOST_LOG_TRIVIAL(error) << message;
 }
 
-void Loader::BoostLogErrorCollector::AddWarning(
-    const std::string & filename,
-    const std::string & element_name,
+void Loader::BoostLogErrorCollector::RecordWarning(
+    absl::string_view filename,
+    absl::string_view element_name,
     const Message * descriptor,
     DescriptorPool::ErrorCollector::ErrorLocation location,
-    const std::string & message)
+    absl::string_view message)
 {
     BOOST_LOG_TRIVIAL(warning) << message;
 }

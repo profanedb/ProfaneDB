@@ -55,7 +55,7 @@ MessageTreeNode Marshaller::Marshal(const Message & message)
     // It will then be serialized and set as storable message payload in messageTree;
     Message * normalizedMessage
         = this->loader->CreateMessage(Loader::NORMALIZED,
-                                      message.GetTypeName())->New();
+                                      std::string(message.GetTypeName()))->New();
     
     // Only fields which are set in the message are processed
     std::vector< const FieldDescriptor * > setFields;

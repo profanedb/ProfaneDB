@@ -1,5 +1,3 @@
-find_package(gRPC REQUIRED)
-
 add_definitions(-DBOOST_LOG_DYN_LINK) # This is for the Boost Log library to load the proper target namespace for the current platform
 find_package(Boost REQUIRED COMPONENTS log filesystem program_options)
 include_directories (${Boost_INCLUDE_DIRS})

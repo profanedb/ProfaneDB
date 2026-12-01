@@ -110,7 +110,7 @@ Status Server::DbServiceImpl::Get(ServerContext * context, const GetReq * reques
 {
     BOOST_LOG_TRIVIAL(debug) << "GET request from " << context->peer();
     
-    response->mutable_message()->PackFrom(this->profane->Get(request->key()));
+    response->mutable_message()->PackFrom(*this->profane->Get(request->key()));
     
     return Status::OK;
 }
@@ -123,12 +123,12 @@ Status Server::DbServiceImpl::Put(ServerContext * context, const PutReq * reques
     // we must dynamically create the actual message according to its type
     // (which comes with `type.googleapis.com/` prepended)
     std::string type = request->serializable().type_url();
-    Message * unpackedMessage =
+    std::unique_ptr<Message> unpackedMessage(
       this->loader
           ->CreateMessage(Loader::SCHEMA, type.substr(type.rfind('/')+1, std::string::npos))
-          ->New();
+          ->New());
 
-    request->serializable().UnpackTo(unpackedMessage);
+    request->serializable().UnpackTo(unpackedMessage.get());
     BOOST_LOG_TRIVIAL(trace) << "Unpacked message" << std::endl << unpackedMessage->DebugString();
 
     this->profane->Put(*unpackedMessage);

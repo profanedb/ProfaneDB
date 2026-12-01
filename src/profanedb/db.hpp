@@ -43,7 +43,7 @@ public:
     {
     }
 
-    const Message & Get(const protobuf::Key & key) const
+    std::unique_ptr<Message> Get(const protobuf::Key & key) const
     {
         BOOST_LOG_TRIVIAL(debug) << "Retrieving " << key.message_type();
         

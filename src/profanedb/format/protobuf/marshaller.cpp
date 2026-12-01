@@ -43,6 +43,13 @@ Marshaller::Marshaller(
 {
 }
 
+// The normalized and schema pools each load their own storage.proto,
+// so Key descriptors can only be compared by name
+static bool IsKey(const Descriptor * descriptor)
+{
+    return descriptor->full_name() == Key::descriptor()->full_name();
+}
+
 MessageTreeNode Marshaller::Marshal(const Message & message)
 {
     BOOST_LOG_TRIVIAL(debug) << "Marshalling message " << message.GetTypeName();
@@ -50,132 +57,123 @@ MessageTreeNode Marshaller::Marshal(const Message & message)
     
     MessageTreeNode messageTree;
     
-    // The normalized message will be filled with data coming from input message,
-    // replacing references to other objects with their keys.
-    // It will then be serialized and set as storable message payload in messageTree;
-    Message * normalizedMessage
-        = this->loader->CreateMessage(Loader::NORMALIZED,
-                                      std::string(message.GetTypeName()))->New();
-    
     // Only fields which are set in the message are processed
     std::vector< const FieldDescriptor * > setFields;
     message.GetReflection()->ListFields(message, &setFields);
     
     for (const auto field: setFields) {
-        // Before anything else, the key must be found
         if (field->options().GetExtension(profanedb::protobuf::options).key()) {
             *messageTree.mutable_message()->mutable_key() = this->FieldToKey(message, field);
         }
-        
-        // TODO Maybe we should use another option to distinguish nested keyable messages,
-        // and what about nested keyable messages contained in non-keyable messages?
-        
-        // Check whether in the normalizedPool the message is considered keyable
-        const FieldDescriptor * normalizedField = normalizedMessage->GetDescriptor()->field(field->index());
-        // HACK It seems Descriptor comparison doesn't work as they come from different Pools
-        if (normalizedField->message_type() != NULL &&
-            normalizedField->message_type()->full_name() == Key::descriptor()->full_name()) {
-            const Message & nested = message.GetReflection()->GetMessage(message, field);
-            const MessageTreeNode & nestedMessageTree = this->Marshal(nested);
-            
-            // The nested messages generated with recursion are added to this tree node,
-            // because of recursion, the caller will eventually get back the whole tree,
-            // with the parameter message as root
-            *messageTree.add_children() = nestedMessageTree;
-            
-            // The field in the normalized message is assigned the root key from the contained message tree
-            this->CopyMessage(nestedMessageTree.message().key(),
-                              normalizedMessage->GetReflection()->MutableMessage(
-                                normalizedMessage, normalizedField));
-        }
-        else {
-            // Other fields are simply copied over,
-            // we can't use Protobuf's own MergeFrom function
-            // because it checks whether the two messages have the same descriptor.
-            // We are pretty much sure at this point that we can copy the data,
-            // because messages in normalizedPool differ from those in schemaPool
-            // only on nested keyable messages, which we've already taken care of
-            this->CopyField(field, message, normalizedMessage);
-        }
     }
     
-    // Now that normalizedMessage has been populated with the correct data,
-    // actual marshalling (or serialization) occurs
-    messageTree.mutable_message()->mutable_payload()->PackFrom(*normalizedMessage);
+    // The normalized message will be filled with data coming from input message,
+    // replacing references to other objects with their keys.
+    std::unique_ptr<Message> normalizedMessage(
+        this->loader->CreateMessage(Loader::NORMALIZED,
+                                    std::string(message.GetTypeName()))->New());
+    
+    Copy(message, normalizedMessage.get(), [&](const Message & nested, Message * key) {
+        MessageTreeNode nestedMessageTree = this->Marshal(nested);
+        
+        // `key` is the normalized pool's Key, not the generated one: go through the wire format
+        if (!key->ParseFromString(nestedMessageTree.message().key().SerializeAsString()))
+            throw std::runtime_error("Could not set key of " + nestedMessageTree.message().key().message_type());
+        
+        // Because of recursion, the caller eventually gets back the whole tree
+        *messageTree.add_children() = std::move(nestedMessageTree);
+    });
+    
+    if (!messageTree.mutable_message()->mutable_payload()->PackFrom(*normalizedMessage))
+        throw std::runtime_error("Could not serialize " + std::string(message.GetTypeName()));
     
     return messageTree;
 }
 
-const Message & Marshaller::Unmarshal(const StorableMessage & storable)
+std::unique_ptr<Message> Marshaller::Unmarshal(const StorableMessage & storable)
 {
-    // An empty normalized message is generated using the Key
-    Message * normalizedMessage
-        = this->loader->CreateMessage(Loader::NORMALIZED,
-                                      storable.key().message_type())->New();
-
-    // The original message is also retrieved
-    Message * originalMessage
-        = this->loader->CreateMessage(Loader::SCHEMA,
-                                      storable.key().message_type())->New();
+    const std::string & type = storable.key().message_type();
     
     // StorableMessage payload contains the serialized normalized message,
     // as previously stored into the DB
-    storable.payload().UnpackTo(normalizedMessage);
+    std::unique_ptr<Message> normalizedMessage(
+        this->loader->CreateMessage(Loader::NORMALIZED, type)->New());
     
-    // Similarly to Marshal, set fields are retrieved
-    std::vector< const FieldDescriptor * > setFields;
-    normalizedMessage->GetReflection()->ListFields(*normalizedMessage, &setFields);
+    if (!storable.payload().UnpackTo(normalizedMessage.get()))
+        throw std::runtime_error("Could not parse stored " + type);
     
-    for (const auto normalizedField: setFields) {
+    std::unique_ptr<Message> originalMessage(
+        this->loader->CreateMessage(Loader::SCHEMA, type)->New());
+    
+    // Every Key is a separate normalized message to be retrieved
+    Copy(*normalizedMessage, originalMessage.get(), [this, &type](const Message & key, Message * nested) {
+        Key nestedKey;
+        if (!nestedKey.ParseFromString(key.SerializeAsString()))
+            throw std::runtime_error("Could not parse reference in " + type);
         
-        // Whenever a Key is found, it is considered a separate normalized message to be retrieved
-        if (normalizedField->type() == FieldDescriptor::TYPE_MESSAGE
-            && normalizedField->message_type() == Key::descriptor()
-        ) {
-            // Get the key of the nested message (is embedded as Key object)
-            Key nestedKey;
-            nestedKey.MergeFrom(normalizedMessage->GetReflection()->GetMessage(*normalizedMessage, normalizedField));
-            
-            // Retrieve the nested message from storage and unmarshal it as well
-            const Message & nestedMessage = this->Unmarshal(this->storage->Retrieve(nestedKey));
-            
-            // We need the original descriptor field to set the message
-            const FieldDescriptor * originalField = originalMessage->GetDescriptor()->field(normalizedField->index());
-            
-            // Copy the nested unmarshalled message to the original one
-            this->CopyMessage(nestedMessage,
-                              originalMessage->GetReflection()->MutableMessage(
-                                originalMessage, originalField));
-        }
-        else { // if field is not a reference
-            
-            // Just like in Marshal, other fields are simply copied over,
-            // as normalized and original descriptors look the same except for nested keyable messages
-            this->CopyField(normalizedField, *normalizedMessage, originalMessage);
-        }
-    }
-            
-    return *originalMessage;
+        // Both come from the schema pool, so CopyFrom is safe here
+        nested->CopyFrom(*this->Unmarshal(this->storage->Retrieve(nestedKey)));
+    });
+    
+    return originalMessage;
 }
 
-void Marshaller::CopyMessage(const Message & from, Message * to)
-{
-    std::vector< const FieldDescriptor * > setFields;
-    from.GetReflection()->ListFields(from, &setFields);
-
-    for (auto fromField : setFields)
-        this->CopyField(fromField, from, to);
-}
-
-void Marshaller::CopyField(
-    const FieldDescriptor * fromField,
+void Marshaller::Copy(
     const Message & from,
-    Message * to)
+    Message * to,
+    const ReferenceHandler & reference)
 {
     const Reflection * fromReflection = from.GetReflection();
     const Reflection * toReflection = to->GetReflection();
-    const FieldDescriptor * toField = to->GetDescriptor()->field(fromField->index());
     
+    std::vector< const FieldDescriptor * > setFields;
+    fromReflection->ListFields(from, &setFields);
+    
+    for (const auto fromField: setFields) {
+        // By number, not index: generated classes passed in by an application
+        // need not declare fields in the same order as the .proto files on disk
+        const FieldDescriptor * toField = to->GetDescriptor()->FindFieldByNumber(fromField->number());
+        
+        if (toField == nullptr
+            || toField->cpp_type() != fromField->cpp_type()
+            || toField->is_repeated() != fromField->is_repeated())
+            throw std::runtime_error(std::string(fromField->full_name())
+                                     + " has no matching field in " + std::string(to->GetTypeName()));
+        
+        if (fromField->cpp_type() != FieldDescriptor::CPPTYPE_MESSAGE) {
+            CopyScalar(from, fromField, to, toField);
+            continue;
+        }
+        
+        bool isReference = IsKey(fromField->message_type()) != IsKey(toField->message_type());
+        int count = fromField->is_repeated() ? fromReflection->FieldSize(from, fromField) : 1;
+        
+        for (int i = 0; i < count; i++) {
+            const Message & fromNested = fromField->is_repeated()
+                ? fromReflection->GetRepeatedMessage(from, fromField, i)
+                : fromReflection->GetMessage(from, fromField);
+            Message * toNested = fromField->is_repeated()
+                ? toReflection->AddMessage(to, toField)
+                : toReflection->MutableMessage(to, toField);
+            
+            if (isReference)
+                reference(fromNested, toNested);
+            else
+                Copy(fromNested, toNested, reference);
+        }
+    }
+}
+
+void Marshaller::CopyScalar(
+    const Message & from,
+    const FieldDescriptor * fromField,
+    Message * to,
+    const FieldDescriptor * toField)
+{
+    const Reflection * fromReflection = from.GetReflection();
+    const Reflection * toReflection = to->GetReflection();
+    
+    // Enums are copied by number, SetEnum would abort on a value from another pool
     if (fromField->is_repeated()) {
         for (int y = 0; y < fromReflection->FieldSize(from, fromField); y++) {
             switch (fromField->cpp_type()) {
@@ -185,20 +183,18 @@ void Marshaller::CopyField(
                     fromReflection->GetRepeated##METHOD(from, fromField, y)); \
                     break;
                     
-                    HANDLE_TYPE(INT32 , Int32 );
-                    HANDLE_TYPE(INT64 , Int64 );
-                    HANDLE_TYPE(UINT32, UInt32);
-                    HANDLE_TYPE(UINT64, UInt64);
-                    HANDLE_TYPE(DOUBLE, Double);
-                    HANDLE_TYPE(FLOAT , Float );
-                    HANDLE_TYPE(BOOL  , Bool  );
-                    HANDLE_TYPE(STRING, String);
-                    HANDLE_TYPE(ENUM  , Enum  );
+                    HANDLE_TYPE(INT32 , Int32    );
+                    HANDLE_TYPE(INT64 , Int64    );
+                    HANDLE_TYPE(UINT32, UInt32   );
+                    HANDLE_TYPE(UINT64, UInt64   );
+                    HANDLE_TYPE(DOUBLE, Double   );
+                    HANDLE_TYPE(FLOAT , Float    );
+                    HANDLE_TYPE(BOOL  , Bool     );
+                    HANDLE_TYPE(STRING, String   );
+                    HANDLE_TYPE(ENUM  , EnumValue);
                     #undef HANDLE_TYPE
                     
                 case FieldDescriptor::CPPTYPE_MESSAGE:
-                    toReflection->AddMessage(to, toField)->MergeFrom(
-                        fromReflection->GetRepeatedMessage(from, fromField, y));
                     break;
             }
         }
@@ -210,21 +206,18 @@ void Marshaller::CopyField(
                 fromReflection->Get##METHOD(from, fromField)); \
                 break;
                 
-                HANDLE_TYPE(INT32 , Int32 );
-                HANDLE_TYPE(INT64 , Int64 );
-                HANDLE_TYPE(UINT32, UInt32);
-                HANDLE_TYPE(UINT64, UInt64);
-                HANDLE_TYPE(DOUBLE, Double);
-                HANDLE_TYPE(FLOAT , Float );
-                HANDLE_TYPE(BOOL  , Bool  );
-                HANDLE_TYPE(STRING, String);
-                HANDLE_TYPE(ENUM  , Enum  );
+                HANDLE_TYPE(INT32 , Int32    );
+                HANDLE_TYPE(INT64 , Int64    );
+                HANDLE_TYPE(UINT32, UInt32   );
+                HANDLE_TYPE(UINT64, UInt64   );
+                HANDLE_TYPE(DOUBLE, Double   );
+                HANDLE_TYPE(FLOAT , Float    );
+                HANDLE_TYPE(BOOL  , Bool     );
+                HANDLE_TYPE(STRING, String   );
+                HANDLE_TYPE(ENUM  , EnumValue);
                 #undef HANDLE_TYPE
                 
-            case google::protobuf::FieldDescriptor::CPPTYPE_MESSAGE:
-                this->CopyMessage(
-                        fromReflection->GetMessage(from, fromField),
-                        toReflection->MutableMessage(to, toField));
+            case FieldDescriptor::CPPTYPE_MESSAGE:
                 break;
         }
     }

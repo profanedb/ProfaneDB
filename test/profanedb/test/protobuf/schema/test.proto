@@ -4,6 +4,7 @@ package schema;
 
 import "profanedb/protobuf/options.proto";
 import "profanedb/protobuf/storage.proto";
+import "nested.proto";
 
 // Simply check that key is serialized properly
 message KeyInt {
@@ -126,4 +127,5 @@ message Owner {
   RepeatedKeyStr repeated_key = 3;
   EnumKey enum_key = 4;
   MessageAsKey message_key = 5;
+  ExternalNested external = 6; // From another schema file
 }

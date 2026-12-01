@@ -68,6 +68,8 @@ Loader::Loader(
   , schemaPool(&schemaMergedDb, &errorCollector)
   , normalizedPool(&normalizedMergedDb, &errorCollector)
 {
+    std::vector<std::string> normalizedFiles;
+
     // Just in case schema is defined in more than one place
     for (const auto & path: schemaSourceTree->paths) {
         
@@ -96,8 +98,17 @@ Loader::Loader(
             
             if (!normalizedDescriptorDb.Add(normalizedProto))
                 throw std::runtime_error("Could not normalize " + file.path().string());
+
+            normalizedFiles.push_back(normalizedProto.name());
         }
     }
+
+    // Build the normalized pool now, once every file is added, as they may import each other.
+    // Built lazily, requests would read includeDb from several threads,
+    // and SourceTreeDescriptorDatabase is not thread-safe when two pools share it
+    for (const auto & name: normalizedFiles)
+        if (normalizedPool.FindFileByName(name) == nullptr)
+            throw std::runtime_error("Could not normalize " + name);
 }
 
 void Loader::NormalizeFile(

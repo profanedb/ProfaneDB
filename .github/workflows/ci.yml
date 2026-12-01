@@ -24,6 +24,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: cachix/install-nix-action@v31
+        with:
+          # nix-shell takes its bash from <nixpkgs>, else macOS's bash 3.2, which nixpkgs refuses.
+          # Same revision as shell.nix.
+          nix_path: nixpkgs=https://github.com/NixOS/nixpkgs/archive/9aa1957a97793db1ac0df0b9f6a9d1da286a24f9.tar.gz
       - name: Build and test
         run: |
           nix-shell --run '

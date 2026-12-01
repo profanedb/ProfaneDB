@@ -77,7 +77,7 @@ and `INVALID_ARGUMENT` for a type not in the schema, a payload that does not par
 
 ## Build
 
-ProfaneDB uses [CMake](https://cmake.org/) (3.16 or later) and C++17. It depends on
+ProfaneDB uses [CMake](https://cmake.org/) (3.16 or later) and C++20. It depends on
 
 - Protobuf, 22 or later (tested with 34.1)
 - Boost: log, filesystem, program_options and test (tested with 1.89)

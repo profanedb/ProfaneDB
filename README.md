@@ -74,6 +74,8 @@ profanedb_server --rocksdb_path /tmp/profanedb -I /usr/local/include -S /your/sc
 | `--listen` | `127.0.0.1:50051` | Address to listen on. There is no authentication or TLS, so expose it beyond localhost with care. |
 | `--log_level` | `info` | `trace`, `debug`, `info`, `warning`, `error` or `fatal`. |
 
+`SIGINT` (Ctrl-C) or `SIGTERM` stops the server cleanly: it finishes the requests in progress and closes RocksDB.
+
 The gRPC service answers `NOT_FOUND` for a `Get` of a missing key,
 and `INVALID_ARGUMENT` for a type not in the schema, a payload that does not parse, or a message without a key.
 

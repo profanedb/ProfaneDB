@@ -28,4 +28,9 @@ endforeach()
 
 if(BUILD_PROFANEDB_SERVER)
     target_link_libraries(service profanedb_service)
+
+    add_test(NAME shutdown COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/shutdown.test.sh
+        $<TARGET_FILE:profanedb_server> ${PROTOBUF_PROTO_DIR} ${PROJECT_SOURCE_DIR}/src
+        ${CMAKE_CURRENT_SOURCE_DIR}/schema)
+    set_tests_properties(shutdown PROPERTIES TIMEOUT 30)
 endif()

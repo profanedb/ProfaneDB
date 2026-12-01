@@ -64,8 +64,7 @@ struct Format
     // Put then Get must give back the same message
     void RoundTrip(const Message & message)
     {
-        db->Put(message);
-        std::unique_ptr<Message> got = db->Get(marshaller->Marshal(message).message().key());
+        std::unique_ptr<Message> got = db->Get(db->Put(message));
         BOOST_REQUIRE(got);
         BOOST_TEST(got->DebugString() == message.DebugString());
     }
@@ -146,6 +145,24 @@ BOOST_AUTO_TEST_SUITE_END()
 #undef DEBUG_MESSAGE
 
 BOOST_FIXTURE_TEST_SUITE(roundtrip, Format)
+
+BOOST_AUTO_TEST_CASE(missing_key)
+{
+    Key key;
+    key.set_message_type("schema.KeyInt");
+    key.set_field("int_key");
+    key.set_value("424242");
+    BOOST_TEST(!db->Get(key));
+}
+
+BOOST_AUTO_TEST_CASE(put_returns_key)
+{
+    schema::KeyInt message;
+    message.set_int_key(9);
+    Key key = db->Put(message);
+    BOOST_TEST(key.message_type() == "schema.KeyInt");
+    BOOST_TEST(key.value() == "9");
+}
 
 BOOST_AUTO_TEST_CASE(nonkeyable_nested)
 {

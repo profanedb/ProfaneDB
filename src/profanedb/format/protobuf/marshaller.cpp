@@ -111,8 +111,12 @@ std::unique_ptr<Message> Marshaller::Unmarshal(const StorableMessage & storable)
         if (!nestedKey.ParseFromString(key.SerializeAsString()))
             throw std::runtime_error("Could not parse reference in " + type);
         
+        std::optional<StorableMessage> stored = this->storage->Retrieve(nestedKey);
+        if (!stored)
+            throw std::runtime_error(type + " references a missing " + nestedKey.message_type());
+        
         // Both come from the schema pool, so CopyFrom is safe here
-        nested->CopyFrom(*this->Unmarshal(this->storage->Retrieve(nestedKey)));
+        nested->CopyFrom(*this->Unmarshal(*stored));
     });
     
     return originalMessage;

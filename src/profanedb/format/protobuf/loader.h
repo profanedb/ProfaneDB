@@ -77,19 +77,23 @@ public:
     // (Should use `CreateMessage()->New() to get an empty Message from the prototype)
     const google::protobuf::Message * CreateMessage(PoolType poolType, std::string typeName);
     
-private:
-    // Given a Protobuf FileDescriptor from the pool, parse all of its messages,
-    // find the keyable messages, and return a FileDescriptorProto,
-    // ready to be put in the normalizedDescriptorDb
-    google::protobuf::FileDescriptorProto * ParseFile(
-        const google::protobuf::FileDescriptor * fileDescriptor);
-    
-    // Parse a Descriptor and its nested messages
-    google::protobuf::DescriptorProto * ParseAndNormalizeDescriptor(
+    // The field with the key option set, nullptr if the message is not keyable.
+    // Throws std::invalid_argument if more than one field is a key.
+    static const google::protobuf::FieldDescriptor * KeyField(
         const google::protobuf::Descriptor * descriptor);
     
-    // Check whether a Descriptor has a field with key option set
-    bool IsKeyable(const google::protobuf::Descriptor * descriptor) const;
+private:
+    // Copy a FileDescriptor from the schemaPool into `normalized`,
+    // with fields of keyable message types turned into profanedb.protobuf.Key,
+    // ready to be put in the normalizedDescriptorDb
+    void NormalizeFile(
+        const google::protobuf::FileDescriptor * fileDescriptor,
+        google::protobuf::FileDescriptorProto * normalized) const;
+    
+    // Normalize a Descriptor and its nested messages, in place
+    void NormalizeDescriptor(
+        const google::protobuf::Descriptor * descriptor,
+        google::protobuf::DescriptorProto * normalized) const;
     
     class BoostLogErrorCollector
         : public google::protobuf::DescriptorPool::ErrorCollector {
@@ -114,6 +118,9 @@ private:
     google::protobuf::compiler::SourceTreeDescriptorDatabase schemaDb;
     
     google::protobuf::SimpleDescriptorDatabase normalizedDescriptorDb;
+    
+    google::protobuf::MergedDescriptorDatabase schemaMergedDb;
+    google::protobuf::MergedDescriptorDatabase normalizedMergedDb;
     
     // schemaPool keeps track of the original messages
     google::protobuf::DescriptorPool schemaPool;

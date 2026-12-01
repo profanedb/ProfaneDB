@@ -19,6 +19,11 @@
 
 #include "marshaller.h"
 
+#include <charconv>
+
+#include <google/protobuf/io/coded_stream.h>
+#include <google/protobuf/io/zero_copy_stream_impl_lite.h>
+
 using google::protobuf::Message;
 using google::protobuf::Descriptor;
 using google::protobuf::DescriptorPool;
@@ -57,15 +62,12 @@ MessageTreeNode Marshaller::Marshal(const Message & message)
     
     MessageTreeNode messageTree;
     
-    // Only fields which are set in the message are processed
-    std::vector< const FieldDescriptor * > setFields;
-    message.GetReflection()->ListFields(message, &setFields);
+    // The key comes from the descriptor: a key at its default value (0, "") is still a key
+    const FieldDescriptor * keyField = Loader::KeyField(message.GetDescriptor());
+    if (keyField == nullptr)
+        throw std::invalid_argument(std::string(message.GetTypeName()) + " has no key field");
     
-    for (const auto field: setFields) {
-        if (field->options().GetExtension(profanedb::protobuf::options).key()) {
-            *messageTree.mutable_message()->mutable_key() = this->FieldToKey(message, field);
-        }
-    }
+    *messageTree.mutable_message()->mutable_key() = this->FieldToKey(message, keyField);
     
     // The normalized message will be filled with data coming from input message,
     // replacing references to other objects with their keys.
@@ -227,75 +229,93 @@ void Marshaller::CopyScalar(
     }
 }
 
-// TODO Should serialize differently... int(123) shouldn't become string("123")
+// Shortest text that parses back to the same number, so 1e-07 and 2e-07 differ
+template<typename T>
+static std::string NumberToKey(T value)
+{
+    char buffer[32];
+    return std::string(buffer, std::to_chars(buffer, buffer + sizeof buffer, value).ptr);
+}
+
+// Deterministic, so equal messages (with maps, for one) give equal keys
+static std::string MessageToKey(const Message & message)
+{
+    std::string serialized;
+    {
+        google::protobuf::io::StringOutputStream stream(&serialized);
+        google::protobuf::io::CodedOutputStream coded(&stream);
+        coded.SetSerializationDeterministic(true);
+        if (!message.SerializeToCodedStream(&coded))
+            throw std::runtime_error("Could not serialize key " + std::string(message.GetTypeName()));
+    }
+    return serialized;
+}
+
+// A single value of the key field, `index` is ignored if the field is not repeated
+static std::string ValueToKey(
+    const Message & message,
+    const FieldDescriptor * fd,
+    int index)
+{
+    const Reflection * reflection = message.GetReflection();
+    const bool repeated = fd->is_repeated();
+    
+    switch (fd->cpp_type()) {
+        #define HANDLE_TYPE(CPPTYPE, METHOD)                                         \
+        case FieldDescriptor::CPPTYPE_##CPPTYPE:                                     \
+            return NumberToKey(repeated                                              \
+                ? reflection->GetRepeated##METHOD(message, fd, index)                \
+                : reflection->Get##METHOD(message, fd));
+            
+            HANDLE_TYPE(INT32 , Int32    );
+            HANDLE_TYPE(INT64 , Int64    );
+            HANDLE_TYPE(UINT32, UInt32   );
+            HANDLE_TYPE(UINT64, UInt64   );
+            HANDLE_TYPE(DOUBLE, Double   );
+            HANDLE_TYPE(FLOAT , Float    );
+            // By number, not declaration index, so reordering an enum keeps its keys
+            HANDLE_TYPE(ENUM  , EnumValue);
+            #undef HANDLE_TYPE
+            
+        case FieldDescriptor::CPPTYPE_BOOL:
+            return (repeated ? reflection->GetRepeatedBool(message, fd, index)
+                             : reflection->GetBool(message, fd)) ? "1" : "0";
+        case FieldDescriptor::CPPTYPE_STRING:
+            return repeated ? reflection->GetRepeatedString(message, fd, index)
+                            : reflection->GetString(message, fd);
+        case FieldDescriptor::CPPTYPE_MESSAGE:
+            return MessageToKey(repeated ? reflection->GetRepeatedMessage(message, fd, index)
+                                         : reflection->GetMessage(message, fd));
+    }
+    
+    throw std::logic_error("Unknown type of " + std::string(fd->full_name()));
+}
+
 Key Marshaller::FieldToKey(
     const Message & message,
     const FieldDescriptor * fd)
 {
     Key key;
-    *key.mutable_message_type() = message.GetTypeName();
-    *key.mutable_field() = fd->name();
+    key.set_message_type(std::string(message.GetTypeName()));
+    key.set_field(std::string(fd->name()));
     
-    const Reflection * reflection = message.GetReflection();
+    if (!fd->is_repeated()) {
+        key.set_value(ValueToKey(message, fd, 0));
+        return key;
+    }
     
-// TODO If concatenating strings, and they contain the separator, it might mess up,
-// we need something much more stable than this
-#define REP_SEP "$"
-    if (fd->is_repeated()) {
-        for (int y = 0; y < reflection->FieldSize(message, fd);  y++) {
-            switch (fd->cpp_type()) {
-                #define HANDLE_TYPE(CPPTYPE,  METHOD)                                                              \
-                case FieldDescriptor::CPPTYPE_##CPPTYPE:                                                           \
-                    *key.mutable_value() += REP_SEP + std::to_string(reflection->GetRepeated##METHOD(message, fd, y)); \
-                    break;
-                    
-                    HANDLE_TYPE(INT32 , Int32 );
-                    HANDLE_TYPE(INT64 , Int64 );
-                    HANDLE_TYPE(UINT32, UInt32);
-                    HANDLE_TYPE(UINT64, UInt64);
-                    HANDLE_TYPE(DOUBLE, Double);
-                    HANDLE_TYPE(FLOAT , Float );
-                    HANDLE_TYPE(BOOL  , Bool  );
-                    #undef HANDLE_TYPE
-                    
-                case FieldDescriptor::CPPTYPE_ENUM:
-                    *key.mutable_value() += REP_SEP + std::to_string(reflection->GetRepeatedEnum(message, fd, y)->index());
-                    break;
-                case FieldDescriptor::CPPTYPE_STRING:
-                    *key.mutable_value() += REP_SEP + reflection->GetRepeatedString(message, fd, y);
-                    break;
-                case FieldDescriptor::CPPTYPE_MESSAGE:
-                    *key.mutable_value() += REP_SEP + reflection->GetRepeatedMessage(message, fd, y).SerializeAsString();
-                    break;
-            }
-        }
-    } else {
-        switch (fd->cpp_type()) {
-            #define HANDLE_TYPE(CPPTYPE, METHOD)                                             \
-            case FieldDescriptor::CPPTYPE_##CPPTYPE:                                         \
-                *key.mutable_value() = std::to_string(reflection->Get##METHOD(message, fd)); \
-                break;
-                
-                HANDLE_TYPE(INT32 , Int32 );
-                HANDLE_TYPE(INT64 , Int64 );
-                HANDLE_TYPE(UINT32, UInt32);
-                HANDLE_TYPE(UINT64, UInt64);
-                HANDLE_TYPE(DOUBLE, Double);
-                HANDLE_TYPE(FLOAT , Float );
-                HANDLE_TYPE(BOOL  , Bool  );
-                #undef HANDLE_TYPE
-                
-            case FieldDescriptor::CPPTYPE_ENUM:
-                *key.mutable_value() = std::to_string(reflection->GetEnum(message, fd)->index());
-                break;
-            case FieldDescriptor::CPPTYPE_STRING:
-                *key.mutable_value() = reflection->GetString(message, fd);
-                break;
-            case FieldDescriptor::CPPTYPE_MESSAGE:
-                *key.mutable_value() = reflection->GetMessage(message, fd).SerializeAsString();
-                break;
+    // Each element is prefixed with $, and any $ or \ within it is escaped with \,
+    // so ["x$y"] and ["x", "y"] differ, while numeric keys keep their old format
+    std::string value;
+    for (int i = 0; i < message.GetReflection()->FieldSize(message, fd); i++) {
+        value += '$';
+        for (char c: ValueToKey(message, fd, i)) {
+            if (c == '$' || c == '\\')
+                value += '\\';
+            value += c;
         }
     }
+    key.set_value(value);
     
     return key;
 }

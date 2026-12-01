@@ -3,8 +3,7 @@ syntax = "proto3";
 package schema;
 
 import "profanedb/protobuf/options.proto";
-
-import "nested.proto";
+import "profanedb/protobuf/storage.proto";
 
 // Simply check that key is serialized properly
 message KeyInt {
@@ -94,7 +93,7 @@ message Scalars {
   enum Colour {
     RED = 0;
     GREEN = 1;
-    BLUE = 2;
+    BLUE = 4; // Number differs from index
   }
   Colour colour = 2;
   repeated Colour colours = 3;
@@ -105,4 +104,15 @@ message Scalars {
     string text = 7;
     uint64 number = 8;
   }
+}
+
+// Keys use the enum number, not its index
+message EnumKey {
+  Scalars.Colour colour = 1 [ (profanedb.protobuf.options).key = true ];
+}
+
+// A schema importing storage.proto itself still loads, and Key is stored as is
+message ExplicitKey {
+  int32 int_key = 1 [ (profanedb.protobuf.options).key = true ];
+  profanedb.protobuf.Key other = 2;
 }

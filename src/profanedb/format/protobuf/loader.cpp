@@ -19,19 +19,18 @@
 
 #include "loader.h"
 
+#include <algorithm>
+
 using boost::filesystem::path;
 using boost::filesystem::recursive_directory_iterator;
 using boost::filesystem::directory_options;
 
-using google::protobuf::io::ZeroCopyInputStream;
 using google::protobuf::compiler::SourceTreeDescriptorDatabase;
-using google::protobuf::MergedDescriptorDatabase;
 using google::protobuf::FileDescriptor;
 using google::protobuf::FileDescriptorProto;
 using google::protobuf::Descriptor;
 using google::protobuf::DescriptorProto;
 using google::protobuf::FieldDescriptor;
-using google::protobuf::FieldDescriptorProto_Type;
 using google::protobuf::DescriptorPool;
 using google::protobuf::Message;
 
@@ -64,18 +63,11 @@ Loader::Loader(
   , schemaSourceTree(std::move(schema))
   , includeDb(includeSourceTree.get())
   , schemaDb(schemaSourceTree.get())
-  , schemaPool(new MergedDescriptorDatabase(&includeDb, &schemaDb), &errorCollector)
-  , normalizedPool(new MergedDescriptorDatabase(&includeDb, &normalizedDescriptorDb), &errorCollector)
+  , schemaMergedDb(&includeDb, &schemaDb)
+  , normalizedMergedDb(&includeDb, &normalizedDescriptorDb)
+  , schemaPool(&schemaMergedDb, &errorCollector)
+  , normalizedPool(&normalizedMergedDb, &errorCollector)
 {
-     // profanedb.protobuf.options.key is defined in here
-     // It is used to mark the primary key on Messages
-//      const FileDescriptor * optionsFile = schemaPool.FindFileByName("profanedb/protobuf/options.proto");
-//      FileDescriptorProto optionsProto;
-//      optionsFile->CopyTo(&optionsProto);
-//      normalizedDescriptorDb.AddAndOwn(&optionsProto);
-
-//      BOOST_LOG_TRIVIAL(debug) << "Loading profanedb/protobuf/options.proto and copying to normalized descriptor db";
-
     // Just in case schema is defined in more than one place
     for (const auto & path: schemaSourceTree->paths) {
         
@@ -85,59 +77,60 @@ Loader::Loader(
         for (const auto & file: recursive_directory_iterator(path, directory_options::follow_directory_symlink)) {
             
             // Only consider files ending in .proto
-            // TODO This might be configured differently
-            if (file.path().extension() == ".proto") {
-                
-                // The file is now retrieved, and its path for Protobuf must be relative to the mapping
-                // it's parsed, normalized (nested keyable messages are removed)
-                FileDescriptorProto * normalizedProto = this->ParseFile(
-                      schemaPool.FindFileByName(file.path().lexically_relative(path).string()));
-                
-                BOOST_LOG_TRIVIAL(debug) << "Adding normalized proto " << normalizedProto->name();
-                BOOST_LOG_TRIVIAL(trace) << std::endl << normalizedProto->DebugString();
-                // The normalizedDescriptorDb keeps these new Descriptors
-                normalizedDescriptorDb.AddAndOwn(normalizedProto);
-            }
+            if (file.path().extension() != ".proto")
+                continue;
+            
+            // Its path for Protobuf must be relative to the mapping
+            const FileDescriptor * fileDescriptor
+                = schemaPool.FindFileByName(file.path().lexically_relative(path).string());
+            
+            if (fileDescriptor == nullptr)
+                throw std::runtime_error("Could not load " + file.path().string());
+            
+            // Nested keyable messages are replaced with their Key
+            FileDescriptorProto normalizedProto;
+            this->NormalizeFile(fileDescriptor, &normalizedProto);
+            
+            BOOST_LOG_TRIVIAL(debug) << "Adding normalized proto " << normalizedProto.name();
+            BOOST_LOG_TRIVIAL(trace) << std::endl << normalizedProto.DebugString();
+            
+            if (!normalizedDescriptorDb.Add(normalizedProto))
+                throw std::runtime_error("Could not normalize " + file.path().string());
         }
     }
 }
 
-FileDescriptorProto * Loader::ParseFile(
-    const FileDescriptor * fileDescriptor)
+void Loader::NormalizeFile(
+    const FileDescriptor * fileDescriptor,
+    FileDescriptorProto * normalized) const
 {
     BOOST_LOG_TRIVIAL(debug) << "Parsing file " << fileDescriptor->name();
-    // BOOST_LOG_TRIVIAL(trace) << fileDescriptor->DebugString(); // Redundant, is done for each message later
 
-    // A FileDescriptorProto is needed to edit messages and populate the normalized descriptor database
-    FileDescriptorProto * normFileDescProto = new FileDescriptorProto;
-    fileDescriptor->CopyTo(normFileDescProto);
-                
-    // storage.proto dependency must be added
+    fileDescriptor->CopyTo(normalized);
+    
+    // storage.proto dependency must be added, unless already there,
     // as profanedb.protobuf.Key is used in normalized messages
-    *normFileDescProto->add_dependency() = "profanedb/protobuf/storage.proto";
+    const std::string storageProto = "profanedb/protobuf/storage.proto";
+    if (std::find(normalized->dependency().begin(), normalized->dependency().end(), storageProto)
+        == normalized->dependency().end())
+        normalized->add_dependency(storageProto);
     
-    // For each message in the file...
-    for (int i = 0; i < fileDescriptor->message_type_count(); i++) {
-        // ... parse it, make nested messages of type profanedb.protobuf.Key
-        *normFileDescProto->mutable_message_type(i) = *this->ParseAndNormalizeDescriptor(fileDescriptor->message_type(i));
-    }
-    
-    return normFileDescProto;
+    for (int i = 0; i < fileDescriptor->message_type_count(); i++)
+        this->NormalizeDescriptor(fileDescriptor->message_type(i), normalized->mutable_message_type(i));
 }
 
-DescriptorProto * Loader::ParseAndNormalizeDescriptor(
-    const Descriptor * descriptor)
+void Loader::NormalizeDescriptor(
+    const Descriptor * descriptor,
+    DescriptorProto * normalized) const
 {
     BOOST_LOG_TRIVIAL(debug) << "Parsing descriptor " << descriptor->full_name();
-    BOOST_LOG_TRIVIAL(trace) << std::endl << descriptor->DebugString();
     
-    DescriptorProto * normDescProto = new DescriptorProto;
-    descriptor->CopyTo(normDescProto);
+    // Throws if the message has more than one key
+    KeyField(descriptor);
     
     // Recurse for all messages DEFINED within this message
-    for (int j = 0; j < descriptor->nested_type_count(); j++) {
-        *normDescProto->mutable_nested_type(j) = *this->ParseAndNormalizeDescriptor(descriptor->nested_type(j));
-    }
+    for (int j = 0; j < descriptor->nested_type_count(); j++)
+        this->NormalizeDescriptor(descriptor->nested_type(j), normalized->mutable_nested_type(j));
         
     // Now the actual Descriptor normalization
     for (int k = 0; k < descriptor->field_count(); k++) {
@@ -146,32 +139,32 @@ DescriptorProto * Loader::ParseAndNormalizeDescriptor(
         // NULL if not a message
         const Descriptor * nestedMessage = field->message_type();
         
-        // If this field is effectively a message,
-        // and that Message is keyable...
-        if(nestedMessage != NULL && this->IsKeyable(nestedMessage)) {
-            // ... make the field in the normalized descriptor a Key object
-            // TODO Maybe we could use an option here as well
-            normDescProto->mutable_field(k)->set_type(
-                FieldDescriptorProto_Type::FieldDescriptorProto_Type_TYPE_MESSAGE); // Redundant, is message already
-            normDescProto->mutable_field(k)->set_type_name(Key::descriptor()->full_name()); // TODO Should include Key in normalizedPool
+        // A field of a keyable message type becomes a Key in the normalized descriptor
+        if (nestedMessage != nullptr && KeyField(nestedMessage) != nullptr) {
+            normalized->mutable_field(k)->set_type_name(Key::descriptor()->full_name());
             
             BOOST_LOG_TRIVIAL(trace) << "Message " << descriptor->name()
                                      << " has keyable nested message " << field->name()
                                      << " of type " << nestedMessage->name();
         }
     }
-    
-    return normDescProto;
 }
 
-bool Loader::IsKeyable(const Descriptor * descriptor) const
+const FieldDescriptor * Loader::KeyField(const Descriptor * descriptor)
 {
+    const FieldDescriptor * key = nullptr;
+    
     for (int i = 0; i < descriptor->field_count(); i++) {
-        // If any field in message has profanedb::protobuf::options::key set
-        if (descriptor->field(i)->options().GetExtension(profanedb::protobuf::options).key())
-            return true;
+        if (!descriptor->field(i)->options().GetExtension(profanedb::protobuf::options).key())
+            continue;
+        
+        if (key != nullptr)
+            throw std::invalid_argument(std::string(descriptor->full_name()) + " has more than one key field");
+        
+        key = descriptor->field(i);
     }
-    return false;
+    
+    return key;
 }
 
 const DescriptorPool & Loader::GetPool(PoolType poolType) const

@@ -1,0 +1,32 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+jobs:
+  test:
+    name: ${{ matrix.os }}${{ matrix.sanitizer && format(' ({0})', matrix.sanitizer) || '' }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+          - os: macos-latest
+          - os: ubuntu-latest
+            sanitizer: address
+    env:
+      # CMake initialises its flags from these on the first configure
+      CXXFLAGS: ${{ matrix.sanitizer && format('-fsanitize={0} -fno-omit-frame-pointer', matrix.sanitizer) || '' }}
+      LDFLAGS: ${{ matrix.sanitizer && format('-fsanitize={0}', matrix.sanitizer) || '' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: cachix/install-nix-action@v31
+      - name: Build and test
+        run: |
+          nix-shell --run '
+            cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug -DBUILD_PROFANEDB_SERVER=ON -DBUILD_TESTS=ON &&
+            cmake --build build &&
+            ctest --test-dir build --output-on-failure'

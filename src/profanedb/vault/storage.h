@@ -20,6 +20,8 @@
 #ifndef PROFANEDB_VAULT_STORAGE_H
 #define PROFANEDB_VAULT_STORAGE_H
 
+#include <optional>
+
 #include <profanedb/protobuf/storage.pb.h>
 
 namespace profanedb {
@@ -28,8 +30,13 @@ namespace vault {
 // Storage takes care of saving and retrieving the data from the actual DB
 class Storage {
 public:
+    virtual ~Storage() = default;
+
+    // Both throw std::runtime_error when the underlying store fails
     virtual void Store(const protobuf::StorableMessage & storable) = 0;
-    virtual protobuf::StorableMessage Retrieve(const protobuf::Key & key) const = 0;
+
+    // std::nullopt when nothing is stored under key
+    virtual std::optional<protobuf::StorableMessage> Retrieve(const protobuf::Key & key) const = 0;
 };
 }
 }

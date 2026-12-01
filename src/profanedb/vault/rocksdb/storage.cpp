@@ -26,7 +26,7 @@ namespace profanedb {
 namespace vault {
 namespace rocksdb {
 
-Storage::Storage(std::unique_ptr<DB> rocksDb)
+Storage::Storage(std::unique_ptr<::rocksdb::DB> rocksDb)
   : rocksDb(std::move(rocksDb))
 {
 }
@@ -36,26 +36,32 @@ void Storage::Store(const StorableMessage & storable)
     // Type is actually duplicated, as it is there in key as well,
     // if needed storage space could be reduced by storing only the payload part of Any
     std::string serializedPayload;
-    storable.payload().SerializeToString(&serializedPayload);
+    if (!storable.payload().SerializeToString(&serializedPayload))
+        throw std::runtime_error("Could not serialize " + storable.key().message_type());
     
-    this->rocksDb->Put(::rocksdb::WriteOptions(),
-                       storable.key().SerializeAsString(),
-                       serializedPayload);
+    ::rocksdb::Status status = this->rocksDb->Put(::rocksdb::WriteOptions(),
+                                                  storable.key().SerializeAsString(),
+                                                  serializedPayload);
+    if (!status.ok())
+        throw std::runtime_error(status.ToString());
 }
 
-StorableMessage Storage::Retrieve(const Key & key) const
+std::optional<StorableMessage> Storage::Retrieve(const Key & key) const
 {
-    StorableMessage stored;
-    
-    *stored.mutable_key() = key;
-    
     std::string serializedPayload;
     
-    this->rocksDb->Get(::rocksdb::ReadOptions(),
-                       key.SerializeAsString(),
-                       &serializedPayload);
+    ::rocksdb::Status status = this->rocksDb->Get(::rocksdb::ReadOptions(),
+                                                  key.SerializeAsString(),
+                                                  &serializedPayload);
+    if (status.IsNotFound())
+        return std::nullopt;
+    if (!status.ok())
+        throw std::runtime_error(status.ToString());
     
-    stored.mutable_payload()->ParseFromString(serializedPayload);
+    StorableMessage stored;
+    *stored.mutable_key() = key;
+    if (!stored.mutable_payload()->ParseFromString(serializedPayload))
+        throw std::runtime_error("Could not parse stored " + key.message_type());
     
     return stored;
 }

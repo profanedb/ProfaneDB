@@ -51,18 +51,16 @@ Server::Server(const Config & config)
         boost::log::trivial::severity >= config.LogLevel()
     );
     
-    rocksdb::DB *rocks;
-    rocksdb::DB::Open(config.RocksOptions(), config.RocksPath().string(), &rocks);
+    std::unique_ptr<rocksdb::DB> rocks;
+    rocksdb::Status status = rocksdb::DB::Open(config.RocksOptions(), config.RocksPath().string(), &rocks);
+    if (!status.ok())
+        throw std::runtime_error("Could not open RocksDB: " + status.ToString());
     
-    auto storage = std::make_shared<RocksStorage>(std::unique_ptr<rocksdb::DB>(rocks));
-    
-    auto includeSourceTree = new Loader::RootSourceTree(config.IncludePath());
-    
-    auto schemaSourceTree = new Loader::RootSourceTree(config.SchemaPath());
+    auto storage = std::make_shared<RocksStorage>(std::move(rocks));
     
     auto loader = std::make_shared<Loader>(
-        std::unique_ptr<Loader::RootSourceTree>(includeSourceTree),
-        std::unique_ptr<Loader::RootSourceTree>(schemaSourceTree));
+        std::make_unique<Loader::RootSourceTree>(config.IncludePath()),
+        std::make_unique<Loader::RootSourceTree>(config.SchemaPath()));
     
     auto marshaller = std::make_shared<ProtobufMarshaller>(storage, loader);
     
@@ -71,19 +69,25 @@ Server::Server(const Config & config)
 
 Server::~Server()
 {
-    server->Shutdown();
+    if (server)
+        server->Shutdown();
 }
 
 void Server::Run()
 {
-    std::string address("0.0.0.0:50051");
+    std::string address = config.Listen();
 
     ServerBuilder builder;
     
     builder.AddListeningPort(address, grpc::InsecureServerCredentials());
     builder.RegisterService(service.get());
+
+    // gRPC defaults to SO_REUSEPORT, which lets a second server share the port silently
+    builder.AddChannelArgument(GRPC_ARG_ALLOW_REUSEPORT, 0);
     
     server = builder.BuildAndStart();
+    if (!server)
+        throw std::runtime_error("Could not listen on " + address);
     
     BOOST_LOG_TRIVIAL(info) << "Server listening on " << address << std::endl;
     
@@ -106,41 +110,64 @@ Server::DbServiceImpl::DbServiceImpl(
 {
 }
 
+// Map exceptions to status codes, rather than gRPC's catch-all UNKNOWN
+template<typename Handler>
+static Status Handle(Handler handler)
+{
+    try {
+        return handler();
+    } catch (const std::invalid_argument & e) {
+        return Status(grpc::StatusCode::INVALID_ARGUMENT, e.what());
+    } catch (const std::exception & e) {
+        BOOST_LOG_TRIVIAL(error) << e.what();
+        return Status(grpc::StatusCode::INTERNAL, e.what());
+    }
+}
+
 Status Server::DbServiceImpl::Get(ServerContext * context, const GetReq * request, GetResp * response)
 {
     BOOST_LOG_TRIVIAL(debug) << "GET request from " << context->peer();
     
-    response->mutable_message()->PackFrom(*this->profane->Get(request->key()));
-    
-    return Status::OK;
+    return Handle([&]() -> Status {
+        std::unique_ptr<Message> message = this->profane->Get(request->key());
+        if (!message)
+            return Status(grpc::StatusCode::NOT_FOUND, request->key().message_type() + " not found");
+        
+        if (!response->mutable_message()->PackFrom(*message))
+            return Status(grpc::StatusCode::INTERNAL, "Could not serialize " + request->key().message_type());
+        
+        return Status::OK;
+    });
 }
 
 Status Server::DbServiceImpl::Put(ServerContext * context, const PutReq * request, PutResp * response)
 {
     BOOST_LOG_TRIVIAL(debug) << "PUT request from " << context->peer();
     
-    // Because the incoming request brings a google::protobuf::Any message,
-    // we must dynamically create the actual message according to its type
-    // (which comes with `type.googleapis.com/` prepended)
-    std::string type = request->serializable().type_url();
-    std::unique_ptr<Message> unpackedMessage(
-      this->loader
-          ->CreateMessage(Loader::SCHEMA, type.substr(type.rfind('/')+1, std::string::npos))
-          ->New());
-
-    request->serializable().UnpackTo(unpackedMessage.get());
-    BOOST_LOG_TRIVIAL(trace) << "Unpacked message" << std::endl << unpackedMessage->DebugString();
-
-    this->profane->Put(*unpackedMessage);
-    
-    return Status::OK;
+    return Handle([&]() -> Status {
+        // Because the incoming request brings a google::protobuf::Any message,
+        // we must dynamically create the actual message according to its type
+        // (which comes with `type.googleapis.com/` prepended)
+        const std::string & type = request->serializable().type_url();
+        std::unique_ptr<Message> unpackedMessage(
+          this->loader
+              ->CreateMessage(Loader::SCHEMA, type.substr(type.rfind('/')+1, std::string::npos))
+              ->New());
+        
+        if (!request->serializable().UnpackTo(unpackedMessage.get()))
+            return Status(grpc::StatusCode::INVALID_ARGUMENT, "Could not parse " + type);
+        
+        *response->mutable_key() = this->profane->Put(*unpackedMessage);
+        
+        return Status::OK;
+    });
 }
 
 Status Server::DbServiceImpl::Delete(ServerContext * context, const DelReq * request, DelResp * response)
 {
     BOOST_LOG_TRIVIAL(debug) << "DELETE request from " << context->peer();
     
-    return Status::OK;
+    return Status(grpc::StatusCode::UNIMPLEMENTED, "Delete is not implemented yet");
 }
 
 }

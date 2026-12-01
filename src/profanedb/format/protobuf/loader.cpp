@@ -192,7 +192,7 @@ const Descriptor * Loader::GetDescriptor(PoolType poolType, std::string typeName
     const Descriptor * descriptor = this->GetPool(poolType).FindMessageTypeByName(typeName);
 
     if (descriptor == NULL)
-        throw std::runtime_error(typeName + " doesn't exist");
+        throw std::invalid_argument(typeName + " doesn't exist");
 
     BOOST_LOG_TRIVIAL(trace) << std::endl << descriptor->DebugString();
 

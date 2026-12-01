@@ -34,25 +34,32 @@ Config::Config(int argc, char * argv[])
          "Display this help message")
         
         ("log_level",
-         value<severity_level>(),
+         value<severity_level>()->default_value(severity_level::info, "info"),
          "trace, debug, info, warning, error, fatal")
         
+        ("listen",
+         value<std::string>()->default_value("127.0.0.1:50051"),
+         "Address to listen on, there is no authentication: be careful with 0.0.0.0")
+        
         ("proto_path,I",
-         value< std::vector< path > >(),
+         value< std::vector< path > >()->required(),
          "Specify the paths to import proto files (google/protobuf/..., profanedb/protobuf/...)")
         
         ("schema_path,S",
-         value< std::vector< path > >(),
+         value< std::vector< path > >()->required(),
          "Specify the paths to load the user defined schema")
         
         ("rocksdb_path",
-         value<path>(),
+         value<path>()->required(),
          "Set the path RocksDB uses to store its content");
         
     boost::program_options::store(
         boost::program_options::parse_command_line(argc, argv, desc), vm
     );
-    boost::program_options::notify(vm);
+    
+    // --help alone must not fail on the required options
+    if (!vm.count("help"))
+        boost::program_options::notify(vm);
 }
 
 const bool Config::ShowHelp() const
@@ -67,6 +74,11 @@ const bool Config::ShowHelp() const
 const severity_level Config::LogLevel() const
 {
     return this->vm["log_level"].as<severity_level>();
+}
+
+const std::string Config::Listen() const
+{
+    return this->vm["listen"].as<std::string>();
 }
 
 const std::vector<path> Config::IncludePath() const

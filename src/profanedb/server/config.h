@@ -50,6 +50,9 @@ public:
     
     const boost::log::trivial::severity_level LogLevel() const;
     
+    // host:port for the gRPC server
+    const std::string Listen() const;
+    
     // Where RocksDB should save its content
     const boost::filesystem::path RocksPath() const;
     

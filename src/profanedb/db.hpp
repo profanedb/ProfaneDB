@@ -43,24 +43,29 @@ public:
     {
     }
 
+    // nullptr when nothing is stored under key
     std::unique_ptr<Message> Get(const protobuf::Key & key) const
     {
         BOOST_LOG_TRIVIAL(debug) << "Retrieving " << key.message_type();
         
-        return this->marshaller->Unmarshal(this->storage->Retrieve(key));
+        std::optional<protobuf::StorableMessage> stored = this->storage->Retrieve(key);
+        if (!stored)
+            return nullptr;
+        
+        return this->marshaller->Unmarshal(*stored);
     }
     
-    bool Put(const Message & message)
+    // Returns the key message is stored under
+    protobuf::Key Put(const Message & message)
     {
         BOOST_LOG_TRIVIAL(debug) << "Marshalling message for storage";
-        const protobuf::MessageTreeNode & messageTree = this->marshaller->Marshal(message);
+        const protobuf::MessageTreeNode messageTree = this->marshaller->Marshal(message);
         
         BOOST_LOG_TRIVIAL(debug) << "Storing " << messageTree.message().key().message_type();
         
         this->StoreMessageTree(messageTree);
         
-        // TODO Check exceptions
-        return true;
+        return messageTree.message().key();
     }
     
     bool Delete(const protobuf::Key & key)

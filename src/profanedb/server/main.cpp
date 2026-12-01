@@ -19,19 +19,23 @@
 
 #include "server.h"
 
-// TODO Move in separate class
-#include <boost/program_options.hpp>
-namespace po = boost::program_options;
-
 int main(int argc, char* argv[]) {
-    profanedb::server::Config config(argc, argv);
-    
-    // If help message was requested stop execution here
-    if (config.ShowHelp())
-        return 0;
-    
-    profanedb::server::Server server(config);
-    server.Run();
+    try {
+        profanedb::server::Config config(argc, argv);
+        
+        // If help message was requested stop execution here
+        if (config.ShowHelp())
+            return 0;
+        
+        profanedb::server::Server server(config);
+        server.Run();
+    } catch (const boost::program_options::error & e) {
+        std::cerr << e.what() << std::endl << "Run with --help for usage" << std::endl;
+        return 2;
+    } catch (const std::exception & e) {
+        std::cerr << e.what() << std::endl;
+        return 1;
+    }
     
     return 0;
 }

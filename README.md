@@ -69,7 +69,7 @@ profanedb_server --rocksdb_path /tmp/profanedb -I /usr/local/include -S /your/sc
 | Parameter | Default | Description |
 |-----------|---------|-------------|
 | `-I`, `--proto_path` | required | Import paths, for `google/protobuf/*.proto`, `profanedb/protobuf/*.proto` and other dependencies. Repeatable. |
-| `-S`, `--schema_path` | required | Your definitions, with the *key* option set. Every `.proto` file below it is loaded. Repeatable. |
+| `-S`, `--schema_path` | required | Your definitions, with the *key* option set. Every `.proto` file below it is loaded, following symlinks, each directory once. Repeatable. |
 | `--rocksdb_path` | required | Where RocksDB keeps its data. |
 | `--listen` | `127.0.0.1:50051` | Address to listen on. There is no authentication or TLS, so expose it beyond localhost with care. |
 | `--log_level` | `info` | `trace`, `debug`, `info`, `warning`, `error` or `fatal`. |

@@ -48,7 +48,7 @@ message MessageAsKey {
   MyKeyObj message_key = 1 [ (profanedb.protobuf.options).key = true ];
 }
 
-// TODO `nested_nonkeyable.nested_keyable` Key should appear in MessageTree
+// `nested_nonkeyable.nested_keyable` is a reference, though its parent is not keyable
 message KeyableInNonkeyableNested {
   string str_key = 1 [ (profanedb.protobuf.options).key = true ];
 
@@ -62,14 +62,12 @@ message KeyableInNonkeyableNested {
   NonkeyableNested nested_nonkeyable = 2;
 }
 
-// TODO This is to test collisions with repeated Key separator (currently $)
+// Elements containing the $ separator must not collide with other keys
 message RepeatedKeyStr {
   repeated string int_key_repeated = 1 [ (profanedb.protobuf.options).key = true ];
 }
 
-// TODO Avoid circular recursion,
-// multiple occurrencies when writing,
-// infinite loop when reading
+// A cycle: reading it back must stop where it loops, with a key-only stub
 message RecursionParent {
   int32 int_key = 1 [ (profanedb.protobuf.options).key = true ];
 

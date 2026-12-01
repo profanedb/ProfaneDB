@@ -216,8 +216,6 @@ const Descriptor * Loader::GetDescriptor(PoolType poolType, std::string typeName
     if (descriptor == NULL)
         throw std::invalid_argument(typeName + " doesn't exist");
 
-    BOOST_LOG_TRIVIAL(trace) << std::endl << descriptor->DebugString();
-
     return descriptor;
 }
 

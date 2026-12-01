@@ -17,8 +17,8 @@ jobs:
           - os: macos-latest
           - os: ubuntu-latest
             sanitizer: address
-          - os: ubuntu-latest
-            sanitizer: thread
+          # No ThreadSanitizer: under it protobuf's headers add a member to every message,
+          # so our code and the uninstrumented libprotobuf would disagree on their layout
     env:
       # CMake initialises its flags from these on the first configure
       CXXFLAGS: ${{ matrix.sanitizer && format('-fsanitize={0} -fno-omit-frame-pointer', matrix.sanitizer) || '' }}

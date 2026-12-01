@@ -365,7 +365,7 @@ BOOST_AUTO_TEST_CASE(scalars)
     RoundTrip(message);
 }
 
-// The gRPC server calls Db from several threads at once; CI runs this under ThreadSanitizer
+// The gRPC server calls Db from several threads at once
 BOOST_AUTO_TEST_CASE(concurrent)
 {
     // Boost.Test assertions are not thread-safe, so threads only count failures

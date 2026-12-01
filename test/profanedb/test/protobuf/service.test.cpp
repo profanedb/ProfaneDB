@@ -115,6 +115,7 @@ BOOST_AUTO_TEST_CASE(every_shape)
     auto inNonkeyable = std::make_unique<schema::KeyableInNonkeyableNested>();
     inNonkeyable->set_str_key("k");
     inNonkeyable->mutable_nested_nonkeyable()->mutable_nested_keyable()->set_int_key(7);
+    inNonkeyable->mutable_nested_nonkeyable()->mutable_nested_keyable()->set_name("stored, not a stub");
     
     auto repeated = std::make_unique<schema::RepeatedNonKeyable>();
     repeated->set_int_key(3);
@@ -152,6 +153,17 @@ BOOST_AUTO_TEST_CASE(get_missing)
     
     schema::KeyInt got;
     BOOST_TEST(Get(key, &got).error_code() == grpc::StatusCode::NOT_FOUND);
+}
+
+BOOST_AUTO_TEST_CASE(get_unknown_type)
+{
+    Key key;
+    key.set_message_type("schema.Missing");
+    key.set_field("int_key");
+    key.set_value("1");
+    
+    schema::KeyInt got;
+    BOOST_TEST(Get(key, &got).error_code() == grpc::StatusCode::INVALID_ARGUMENT);
 }
 
 BOOST_AUTO_TEST_CASE(put_unknown_type)

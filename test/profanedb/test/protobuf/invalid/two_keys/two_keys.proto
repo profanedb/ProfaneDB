@@ -1,0 +1,11 @@
+syntax = "proto3";
+
+package invalid;
+
+import "profanedb/protobuf/options.proto";
+
+// Only one key per message is supported
+message TwoKeys {
+  int32 first = 1 [ (profanedb.protobuf.options).key = true ];
+  int32 second = 2 [ (profanedb.protobuf.options).key = true ];
+}

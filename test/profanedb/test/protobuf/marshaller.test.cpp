@@ -2,6 +2,7 @@
 #include <boost/test/included/unit_test.hpp>
 
 #include <profanedb/test/protobuf/schema/test.pb.h>
+#include <profanedb/test/protobuf/schema/nested.pb.h>
 #include <profanedb/protobuf/storage.pb.h>
 
 #include <profanedb/format/protobuf/marshaller.h>
@@ -141,8 +142,90 @@ BOOST_AUTO_TEST_CASE(message_as_key)
     BOOST_TEST(message.message_key().SerializeAsString() == tree.message().key().value());
 }
 
+BOOST_AUTO_TEST_CASE(default_valued_key)
+{
+    schema::KeyInt zero;
+    schema::KeyStr empty;
+    
+    Key zeroKey = marshaller->Marshal(zero).message().key();
+    Key emptyKey = marshaller->Marshal(empty).message().key();
+    
+    BOOST_TEST(zeroKey.field() == "int_key");
+    BOOST_TEST(zeroKey.value() == "0");
+    BOOST_TEST(emptyKey.message_type() == "schema.KeyStr");
+    BOOST_TEST(zeroKey.SerializeAsString() != emptyKey.SerializeAsString());
+}
+
+BOOST_AUTO_TEST_CASE(repeated_string_key_escaped)
+{
+    schema::RepeatedKeyStr joined;
+    joined.add_int_key_repeated("x$y");
+    schema::RepeatedKeyStr split;
+    split.add_int_key_repeated("x");
+    split.add_int_key_repeated("y");
+    
+    BOOST_TEST(marshaller->Marshal(joined).message().key().value() == "$x\\$y");
+    BOOST_TEST(marshaller->Marshal(split).message().key().value() == "$x$y");
+}
+
+BOOST_AUTO_TEST_CASE(double_key)
+{
+    schema::ExternalNested a;
+    a.set_field_one_double(1e-7);
+    schema::ExternalNested b;
+    b.set_field_one_double(2e-7);
+    
+    BOOST_TEST(marshaller->Marshal(a).message().key().value() == "1e-07");
+    BOOST_TEST(marshaller->Marshal(b).message().key().value() == "2e-07");
+}
+
+BOOST_AUTO_TEST_CASE(enum_key)
+{
+    schema::EnumKey message;
+    message.set_colour(schema::Scalars::BLUE);
+    
+    BOOST_TEST(marshaller->Marshal(message).message().key().value() == "4");
+}
+
+BOOST_AUTO_TEST_CASE(no_key_field)
+{
+    schema::NonKeyableNested::Nested message;
+    message.set_boolean(true);
+    
+    BOOST_CHECK_THROW(marshaller->Marshal(message), std::invalid_argument);
+}
+
 BOOST_AUTO_TEST_SUITE_END()
 #undef DEBUG_MESSAGE
+
+// Build a Loader for one of the schema directories in invalid/
+static void LoadInvalid(const std::string & directory)
+{
+    Loader loader(
+        std::make_unique<Loader::RootSourceTree>(std::vector<fs::path>{
+            PROTOBUF_PROTO_DIR, PROFANEDB_SRC_DIR}),
+        std::make_unique<Loader::RootSourceTree>(std::vector<fs::path>{
+            PROFANEDB_SRC_DIR "/../test/profanedb/test/protobuf/invalid/" + directory}));
+}
+
+BOOST_AUTO_TEST_SUITE(loader)
+
+BOOST_AUTO_TEST_CASE(missing_directory)
+{
+    BOOST_CHECK_THROW(LoadInvalid("does_not_exist"), std::runtime_error);
+}
+
+BOOST_AUTO_TEST_CASE(syntax_error)
+{
+    BOOST_CHECK_THROW(LoadInvalid("syntax_error"), std::runtime_error);
+}
+
+BOOST_AUTO_TEST_CASE(two_keys)
+{
+    BOOST_CHECK_THROW(LoadInvalid("two_keys"), std::invalid_argument);
+}
+
+BOOST_AUTO_TEST_SUITE_END()
 
 BOOST_FIXTURE_TEST_SUITE(roundtrip, Format)
 
@@ -203,6 +286,21 @@ BOOST_AUTO_TEST_CASE(repeated_nonkeyable)
     message.set_int_key(3);
     message.add_items()->set_boolean(true);
     message.add_items()->set_boolean(false);
+    RoundTrip(message);
+}
+
+BOOST_AUTO_TEST_CASE(default_key)
+{
+    schema::KeyInt message;
+    RoundTrip(message);
+}
+
+BOOST_AUTO_TEST_CASE(explicit_key_field)
+{
+    schema::ExplicitKey message;
+    message.set_int_key(8);
+    message.mutable_other()->set_message_type("schema.KeyInt");
+    message.mutable_other()->set_value("1");
     RoundTrip(message);
 }
 
